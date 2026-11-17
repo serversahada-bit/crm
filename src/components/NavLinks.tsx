@@ -2,7 +2,29 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BarChart3, BellRing, Grid3x3, LayoutDashboard, PackageX, Receipt, Shuffle, Target, UserCog, Users } from 'lucide-react';
+import {
+  BarChart3,
+  BellRing,
+  CalendarRange,
+  ClipboardList,
+  Coins,
+  Gauge,
+  Grid3x3,
+  LayoutDashboard,
+  ListChecks,
+  Megaphone,
+  MessageCircle,
+  PackageX,
+  Receipt,
+  Send,
+  Shuffle,
+  Smartphone,
+  Target,
+  TicketPercent,
+  TrendingUp,
+  UserCog,
+  Users,
+} from 'lucide-react';
 
 const NAV_GROUPS = {
   main: [
@@ -14,6 +36,20 @@ const NAV_GROUPS = {
     { href: '/reminder', label: 'Reminder RO', icon: BellRing },
     { href: '/kampanye', label: 'Kampanye Treatment', icon: Target },
     { href: '/retur', label: 'Customer Retur', icon: PackageX },
+  ],
+  // Halaman input tim CRM (dulu Google Sheet).
+  input: [
+    { href: '/aktivitas', label: 'Daily Activity', icon: ListChecks },
+    { href: '/jadwal-promo', label: 'Jadwal Promo CRM', icon: CalendarRange },
+    { href: '/blasting', label: 'Jadwal Blasting', icon: Megaphone },
+    { href: '/performa-blast', label: 'Performa Blast CRM', icon: Send },
+    { href: '/respon', label: 'Monitoring Respon', icon: MessageCircle },
+    { href: '/nomor-wa', label: 'Update Nomor CRM', icon: Smartphone },
+    { href: '/promo', label: 'Omset & Promo Harian', icon: TicketPercent },
+    { href: '/biaya-crm', label: 'Biaya CRM Harian', icon: Coins },
+    { href: '/progres', label: 'Progres CS Harian', icon: ClipboardList },
+    { href: '/pertumbuhan-tim', label: 'Pertumbuhan Tim CRM', icon: TrendingUp },
+    { href: '/matriks', label: 'Matriks KPI', icon: Gauge },
   ],
   admin: [
     { href: '/pembagian', label: 'Pembagian CRM', icon: Shuffle },

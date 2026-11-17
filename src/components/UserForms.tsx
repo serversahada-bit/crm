@@ -1,10 +1,13 @@
 'use client';
 
-import { useActionState } from 'react';
+import { useActionState, useState } from 'react';
+import { UserPlus } from 'lucide-react';
 import { createUser, resetPassword, updateUser } from '@/app/(crm)/pengguna/actions';
 import { changeOwnPassword } from '@/app/(crm)/akun/actions';
+import type { FormState } from '@/lib/userForm';
 import type { Role } from '@/lib/users';
 import { FormMessage, SubmitButton } from './AuthForms';
+import { Modal } from './Modal';
 
 function CsNameField({ csNames, defaultValue }: { csNames: string[]; defaultValue?: string | null }) {
   return (
@@ -47,25 +50,78 @@ function NewPasswordFields({ label = 'Password' }: { label?: string }) {
   );
 }
 
-export function CreateUserForm({ csNames }: { csNames: string[] }) {
-  const [state, action] = useActionState(createUser, undefined);
+function CreateUserForm({ csNames, onCancel, onSaved }: { csNames: string[]; onCancel: () => void; onSaved: (msg: string) => void }) {
+  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
+    const result = await createUser(prev, fd);
+    if (result?.ok) onSaved(result.ok);
+    return result;
+  }, undefined);
   return (
-    // key berubah setelah sukses agar isian form kosong kembali
-    <form action={action} className="auth-form" key={state?.ok}>
-      <label className="field">
-        <span>Nama lengkap</span>
-        <input className="input-text" name="nama" required />
-      </label>
-      <label className="field">
-        <span>Username</span>
-        <input className="input-text" name="username" autoComplete="off" placeholder="mis. sherly" required />
-      </label>
-      <RoleField />
-      <CsNameField csNames={csNames} />
+    <form action={action} className="auth-form">
+      <p className="muted-small">Isi Nama CS sesuai nama di data transaksi agar nanti bisa difilter per CS.</p>
+      <div className="form-row">
+        <label className="field">
+          <span>Nama lengkap</span>
+          <input className="input-text" name="nama" required />
+        </label>
+        <label className="field">
+          <span>Username</span>
+          <input className="input-text" name="username" autoComplete="off" placeholder="mis. sherly" required />
+        </label>
+      </div>
+      <div className="form-row">
+        <RoleField />
+        <CsNameField csNames={csNames} />
+      </div>
       <NewPasswordFields />
       <FormMessage state={state} />
-      <SubmitButton pending="Menyimpan...">Tambah pengguna</SubmitButton>
+      <div className="modal-actions">
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Batal
+        </button>
+        <SubmitButton pending="Menyimpan...">Tambah pengguna</SubmitButton>
+      </div>
     </form>
+  );
+}
+
+/** Tombol "Tambah Pengguna" di atas tabel; form-nya muncul di popup. */
+export function AddUserButton({ csNames }: { csNames: string[] }) {
+  const [open, setOpen] = useState(false);
+  const [round, setRound] = useState(0); // form baru (kosong) setiap popup dibuka
+  const [flash, setFlash] = useState('');
+  return (
+    <>
+      {flash && (
+        <span className="form-msg ok" role="status">
+          {flash}
+        </span>
+      )}
+      <button
+        type="button"
+        className="btn-primary-gradient"
+        onClick={() => {
+          setFlash('');
+          setRound((r) => r + 1);
+          setOpen(true);
+        }}
+      >
+        <UserPlus size={15} /> Tambah Pengguna
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Tambah Pengguna">
+        {open && (
+          <CreateUserForm
+            key={round}
+            csNames={csNames}
+            onCancel={() => setOpen(false)}
+            onSaved={(msg) => {
+              setOpen(false);
+              setFlash(msg);
+            }}
+          />
+        )}
+      </Modal>
+    </>
   );
 }
 

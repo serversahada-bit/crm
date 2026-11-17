@@ -2,18 +2,19 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import type { RowDataPacket } from 'mysql2';
-import { Search } from 'lucide-react';
+import { FileSpreadsheet, Search } from 'lucide-react';
 import { CACHE_TTL_MS, START_DATE } from '@/lib/config';
 import { getDataset } from '@/lib/dataset';
 import { pool } from '@/lib/db';
 import { classifyChannel, classifyProduct, isCancelled, normalizePhone, parseRupiah, PRODUCT_LABEL } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
+import { monthRange } from '@/lib/promoForm';
+import { buildWhere, EXPORT_MAX_DAYS, returRowIds, selectRows, TransaksiFilter } from '@/lib/transaksi';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Empty, LoadingBlock, PageHeader, Pagination } from '@/components/ui';
 import { formatDate, formatNumber, formatRupiah } from '@/utils/formatters';
 
 const PAGE_SIZE = 50;
-const CANCEL_SQL = "(status REGEXP 'batal|cancel|return|retur|gagal|lost by')";
 
 /** Jumlah transaksi per filter: menghitung ratusan ribu baris itu lambat, jadi disimpan selama CACHE_TTL_MS. */
 const countCache = globalThis as unknown as { crmTransaksiCount?: Map<string, { total: number; at: number }> };
@@ -33,16 +34,6 @@ async function TotalCount({ whereSql, args }: { whereSql: string; args: unknown[
   return <strong>{formatNumber(await countRows(whereSql, args))}</strong>;
 }
 
-function selectRows(whereSql: string, args: unknown[], limit: number, offset: number) {
-  return pool.query<RowDataPacket[]>(
-    `SELECT kode_booking, resi, time_stamp, first_name, contack, kota, barang, barang_1, LEFT(isi_paket, 40) AS isi,
-            jumlah, total_harga, cs, adv, LEFT(keterangan, 60) AS ket, tipe_pembayaran, LEFT(status, 40) AS status
-       FROM data_transaksi WHERE ${whereSql}
-      ORDER BY time_stamp DESC LIMIT ? OFFSET ?`,
-    [...args, limit, offset],
-  );
-}
-
 export default function TransaksiPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
     <>
@@ -54,66 +45,26 @@ export default function TransaksiPage({ searchParams }: { searchParams: Promise<
   );
 }
 
+function prevMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
 async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const ds = await getDataset(); // daftar resi retur & indeks no. HP sudah ada di memori
   const sp = await searchParams;
-  const q = param(sp, 'q');
-  const dari = param(sp, 'dari');
-  const sampai = param(sp, 'sampai');
-  const status = param(sp, 'status');
+  const filter: TransaksiFilter = { q: param(sp, 'q'), dari: param(sp, 'dari'), sampai: param(sp, 'sampai'), status: param(sp, 'status') };
+  const { q, dari, sampai, status } = filter;
   const page = intParam(sp, 'page', 1);
-
-  const where: string[] = ['time_stamp >= ?'];
-  const args: unknown[] = [START_DATE];
-  if (dari) {
-    where.push('time_stamp >= ?');
-    args.push(dari);
-  }
-  if (sampai) {
-    where.push('time_stamp < DATE_ADD(?, INTERVAL 1 DAY)');
-    args.push(sampai);
-  }
-  // Resi retur diambil dari memori (beberapa ribu), jauh lebih cepat daripada subquery ke tabel tracking per baris.
-  const failedResi = [...ds.failedDeliveries.keys()];
-  if (status === 'valid') {
-    where.push(`NOT ${CANCEL_SQL}`);
-    if (failedResi.length) {
-      where.push('(resi IS NULL OR resi NOT IN (?))');
-      args.push(failedResi);
-    }
-  }
-  if (status === 'batal') where.push(CANCEL_SQL);
-  if (status === 'retur') {
-    where.push(failedResi.length ? 'resi IN (?)' : 'FALSE');
-    if (failedResi.length) args.push(failedResi);
-  }
-  if (q) {
-    const digits = q.replace(/\D/g, '');
-    if (digits.length >= 6 && digits.length === q.replace(/[\s+()-]/g, '').length) {
-      // Cari no. HP lewat indeks di memori (semua format penulisan sudah diseragamkan), lalu ambil barisnya per id.
-      const needle = (normalizePhone(digits) ?? digits).replace(/^62/, '').replace(/^0/, '');
-      const ids: number[] = [];
-      for (const [phone, list] of ds.rowIdsByPhone) if (phone.includes(needle)) ids.push(...list);
-      where.push(ids.length ? '(id IN (?) OR kode_booking = ? OR resi = ?)' : '(kode_booking = ? OR resi = ?)');
-      if (ids.length) args.push(ids.slice(0, 20_000));
-      args.push(q, q);
-    } else {
-      where.push('(kode_booking = ? OR resi = ? OR first_name LIKE ?)');
-      args.push(q, q, `%${q}%`);
-    }
-  }
-  const whereSql = where.join(' AND ');
+  const { whereSql, args } = buildWhere(ds, filter);
 
   let found: RowDataPacket[];
   let total: number | null = null; // diketahui langsung dari memori; null = dihitung di database (menyusul)
-  if (status === 'retur' && !q) {
+  const returIds = returRowIds(ds, filter);
+  if (returIds) {
     // Daftar ribuan resi di IN (...) lambat di MariaDB. Urutan & halaman diambil dari memori, database cukup 1 halaman.
-    const list = ds.failedRows.filter((r) => {
-      const day = r.time.slice(0, 10);
-      return r.time >= START_DATE && (!dari || day >= dari) && (!sampai || day <= sampai);
-    });
-    total = list.length;
-    const ids = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE + 1).map((r) => r.id);
+    total = returIds.length;
+    const ids = returIds.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE + 1);
     found = ids.length ? (await selectRows('id IN (?)', [ids], PAGE_SIZE + 1, 0))[0] : [];
   } else {
     // Ambil 1 baris lebih untuk tahu ada halaman berikutnya; jumlah total dihitung terpisah agar tabel tidak menunggu.
@@ -122,6 +73,17 @@ async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams>
   const hasNext = found.length > PAGE_SIZE;
   const rows = found.slice(0, PAGE_SIZE);
   const failed = ds.failedDeliveries;
+
+  // Export Excel memakai filter yang sama; tanpa tanggal = awal bulan s.d. hari ini.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+  const exportTo = sampai || today;
+  const exportFrom = dari || `${exportTo.slice(0, 7)}-01`;
+  const exportDays = (Date.parse(exportTo) - Date.parse(exportFrom)) / 86_400_000 + 1;
+  const exportHref = withParams('/api/export/transaksi', sp, { page: null, dari: exportFrom, sampai: exportTo });
+  const presets: { label: string; range: [string, string] }[] = [
+    { label: 'Bulan ini', range: [`${today.slice(0, 7)}-01`, today] },
+    { label: 'Bulan lalu', range: monthRange(prevMonth(today.slice(0, 7))) },
+  ];
 
   return (
     <div className="table-card">
@@ -166,6 +128,24 @@ async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams>
           )}{' '}
           transaksi
         </span>
+        <div className="transaksi-export">
+          {presets.map((p) => (
+            <Link
+              key={p.label}
+              className={`btn-ghost${p.range[0] === dari && p.range[1] === sampai ? ' active' : ''}`}
+              href={withParams('/transaksi', sp, { page: null, dari: p.range[0], sampai: p.range[1] })}
+            >
+              {p.label}
+            </Link>
+          ))}
+          {exportDays >= 1 && exportDays <= EXPORT_MAX_DAYS ? (
+            <a className="btn-primary-gradient" href={exportHref} title="Download transaksi sesuai filter di atas">
+              <FileSpreadsheet size={15} /> Export Excel ({formatDate(exportFrom)} - {formatDate(exportTo)})
+            </a>
+          ) : (
+            <span className="muted-small">Export Excel: pilih rentang tanggal maks. {EXPORT_MAX_DAYS} hari.</span>
+          )}
+        </div>
       </div>
 
       {rows.length === 0 ? (

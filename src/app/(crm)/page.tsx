@@ -6,7 +6,7 @@ import { getView, monthLabel } from '@/lib/dataset';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
-import { monthlyCustomers } from '@/lib/summary';
+import { cityStats, monthlyCustomers } from '@/lib/summary';
 import { Card, HBars, Kpi, LoadingBlock, PageHeader, ProductSelect, StackedBars } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent } from '@/utils/formatters';
 
@@ -46,7 +46,10 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
   };
   const segmentCounts = new Map(countBy(cs.map((c) => c.segment)));
   const channels = countBy(cs.map((c) => c.firstChannel));
-  const cities = countBy(cs.map((c) => c.kota)).filter(([k]) => k !== '(kosong)').slice(0, 10);
+  // Sama dengan halaman /kota: penulisan kota yang hanya beda huruf besar/kecil digabung.
+  const cities = cityStats(view)
+    .slice(0, 10)
+    .map((s) => [s.kota, s.customers] as const);
   const csCounts = countBy(cs.filter((c) => c.orders > 1).map((c) => c.lastCs)).filter(([k]) => k !== '-').slice(0, 10);
 
   const maskedShare = ds.totals.valid ? ds.totals.masked / ds.totals.valid : 0;
@@ -114,7 +117,15 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
         <Card title="Channel Akuisisi" description="Dari mana customer pertama kali beli.">
           <HBars items={channels.map(([label, value]) => ({ label, value }))} />
         </Card>
-        <Card title="Top 10 Kota" description="Jumlah customer per kota.">
+        <Card
+          title="Top 10 Kota"
+          description="Jumlah customer per kota."
+          actions={
+            <Link className="link" href={`/kota?produk=${produk}`}>
+              Lihat semua kota →
+            </Link>
+          }
+        >
           <HBars items={cities.map(([label, value]) => ({ label, value }))} color="var(--purple)" />
         </Card>
         <Card title="Top 10 CS (Customer RO)" description="Customer RO berdasarkan CS order terakhir.">

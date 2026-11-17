@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import Form from 'next/form';
 import { CalendarRange, Hourglass, Repeat, ShoppingCart } from 'lucide-react';
-import { cohortSummary, sourceComparison } from '@/lib/cohort';
+import { CohortRow, cohortSummary, sourceComparison } from '@/lib/cohort';
 import { dataYears, getView, monthLabel } from '@/lib/dataset';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
@@ -38,6 +38,7 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
   const tahun = param(sp, 'tahun');
   const sumber = param(sp, 'sumber');
   const tampil = param(sp, 'tampil', 'persen');
+  const metric = METRIC_OF[tampil] ?? null;
   const { ds, view } = await getView(produk);
 
   // Tahun & sumber berlaku untuk semua angka di halaman ini, bukan hanya tabel cohort. Hasilnya di-cache.
@@ -76,8 +77,11 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
         <label className="field">
           <span>Tampilkan</span>
           <AutoSubmitSelect name="tampil" defaultValue={tampil}>
-            <option value="persen">Persentase</option>
+            <option value="persen">Persentase customer</option>
             <option value="jumlah">Jumlah customer</option>
+            <option value="order">Jumlah order (closing)</option>
+            <option value="box">Box</option>
+            <option value="omset">Omset</option>
           </AutoSubmitSelect>
         </label>
       </Form>
@@ -177,8 +181,15 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
 
       <Card
         title={sumberLabel ? `Tabel Retensi Cohort: Customer Baru ${sumberLabel}` : 'Tabel Retensi Cohort'}
-        description={`Baris = bulan pertama beli${sumberLabel ? ` (order pertama lewat ${sumberLabel})` : ''}. Kolom B1, B2, ... = bulan ke-N setelahnya. Angka = % (atau jumlah) customer cohort tsb yang order lagi di bulan itu. Order retur / gagal kirim tidak dihitung.`}
+        description={
+          metric
+            ? `Baris = bulan pertama beli${sumberLabel ? ` (order pertama lewat ${sumberLabel})` : ''}. B0 = bulan pertama itu sendiri (order pertama + beli lagi di bulan yang sama), B1, B2, ... = bulan ke-N setelahnya, Total = semua bulan. Angka = ${METRIC_LABEL[metric]} dari customer cohort tsb. Order retur / gagal kirim tidak dihitung.`
+            : `Baris = bulan pertama beli${sumberLabel ? ` (order pertama lewat ${sumberLabel})` : ''}. Kolom B1, B2, ... = bulan ke-N setelahnya. Angka = % (atau jumlah) customer cohort tsb yang order lagi di bulan itu. Order retur / gagal kirim tidak dihitung.`
+        }
       >
+        {metric ? (
+          <ClosingTable rows={cohort.rows} maxOffset={cohort.maxOffset} metric={metric} />
+        ) : (
         <div className="table-wrapper cohort-wrap">
           <table className="cohort-table">
             <thead>
@@ -219,7 +230,73 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
             </tbody>
           </table>
         </div>
+        )}
       </Card>
     </>
+  );
+}
+
+type Metric = 'orders' | 'qty' | 'omset';
+const METRIC_LABEL: Record<Metric, string> = { orders: 'jumlah order', qty: 'jumlah box', omset: 'omset' };
+const METRIC_OF: Record<string, Metric> = { order: 'orders', box: 'qty', omset: 'omset' };
+
+/** Omset dalam juta agar muat di sel, mis. 148,1 jt. */
+const formatMetric = (metric: Metric, v: number) => (metric === 'omset' ? `${formatNumber(v / 1_000_000, 1)} jt` : formatNumber(v));
+
+/** Tabel cohort versi closing: jumlah order / box / omset per bulan ke-N (B0 = bulan pertama) plus total per cohort. */
+function ClosingTable({ rows, maxOffset, metric }: { rows: CohortRow[]; maxOffset: number; metric: Metric }) {
+  const offsets = Array.from({ length: maxOffset + 1 }, (_, k) => k);
+  const colSum = (k: number) => rows.reduce((s, r) => s + (r[metric][k] ?? 0), 0);
+  const grand = rows.reduce((s, r) => s + r[metric].reduce((a, b) => a + b, 0), 0);
+  return (
+    <div className="table-wrapper cohort-wrap">
+      <table className="cohort-table">
+        <thead>
+          <tr>
+            <th className="sticky">Cohort</th>
+            <th className="num">Customer</th>
+            <th className="num">Total</th>
+            {offsets.map((k) => (
+              <th key={k}>{k === 0 ? 'B0' : `B${k}`}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="avg-row">
+            <th className="sticky">Jumlah</th>
+            <td className="num">{formatNumber(rows.reduce((s, r) => s + r.size, 0))}</td>
+            <td className="num">{formatMetric(metric, grand)}</td>
+            {offsets.map((k) => (
+              <td key={k}>{formatMetric(metric, colSum(k))}</td>
+            ))}
+          </tr>
+          {rows.map((row) => {
+            const total = row[metric].reduce((a, b) => a + b, 0);
+            const repeatOrders = row.orders.reduce((a, b) => a + b, 0) - row.size;
+            return (
+              <tr key={row.month}>
+                <th className="sticky">{monthLabel(row.month)}</th>
+                <td className="num">{formatNumber(row.size)}</td>
+                <td
+                  className="num strong"
+                  title={metric === 'orders' ? `${formatNumber(row.size)} order pertama + ${formatNumber(repeatOrders)} order ulang` : undefined}
+                >
+                  {formatMetric(metric, total)}
+                </td>
+                {offsets.map((k) => {
+                  const v = row[metric][k];
+                  if (v === undefined) return <td key={k} className="blank" />;
+                  return (
+                    <td key={k} title={k === 0 ? 'Bulan pertama: order pertama + beli lagi di bulan yang sama' : undefined}>
+                      {v ? formatMetric(metric, v) : <span className="muted-small">0</span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

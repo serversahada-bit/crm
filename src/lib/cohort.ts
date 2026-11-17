@@ -6,6 +6,10 @@ export interface CohortRow {
   month: number; // bulan order pertama
   size: number; // jumlah customer baru di bulan tsb
   active: number[]; // active[k] = customer yang order lagi di bulan ke-k setelah bulan pertama
+  // Per bulan ke-k, semua order cohort (k = 0 termasuk order pertama): jumlah order, qty (box), dan omset.
+  orders: number[];
+  qty: number[];
+  omset: number[];
 }
 
 export interface CohortResult {
@@ -24,7 +28,8 @@ export function computeCohort(ds: Dataset, view: CustomerView, include: (c: Cust
     if (!include(c)) continue;
     let row = rows.get(c.firstMonth);
     if (!row) {
-      row = { month: c.firstMonth, size: 0, active: new Array(refMonth - c.firstMonth + 1).fill(0) };
+      const zeros = () => new Array(refMonth - c.firstMonth + 1).fill(0);
+      row = { month: c.firstMonth, size: 0, active: zeros(), orders: zeros(), qty: zeros(), omset: zeros() };
       rows.set(c.firstMonth, row);
     }
     row.size++;
@@ -37,6 +42,9 @@ export function computeCohort(ds: Dataset, view: CustomerView, include: (c: Cust
     const row = rows.get(c.firstMonth);
     if (!row || !include(c)) continue;
     const offset = o.month - c.firstMonth;
+    row.orders[offset]++;
+    row.qty[offset] += o.qty;
+    row.omset[offset] += o.total;
     if (lastOffset.get(o.phone) === offset) continue;
     lastOffset.set(o.phone, offset);
     row.active[offset]++;

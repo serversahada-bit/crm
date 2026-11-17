@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# data mentah Excel (berisi data customer, jangan di-push)
+/DATA MENU/

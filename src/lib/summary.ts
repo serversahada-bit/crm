@@ -60,3 +60,61 @@ export function warmSummaries(ds: Dataset) {
   sourceComparison(ds, view, '');
   filterCustomers(view, readCustomerFilters({}));
 }
+
+export interface CityStat {
+  kota: string;
+  provinsi: string; // provinsi yang paling sering muncul untuk kota ini
+  customers: number;
+  repeaters: number; // customer yang beli lebih dari 1x
+  active: number;
+  orders: number;
+  qty: number;
+  omzet: number;
+}
+
+const mostCommon = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+
+/** Nama tampilan kota: penulisan terbanyak yang bukan huruf besar semua; bila semuanya huruf besar, jadikan "Kabupaten Bekasi". */
+function cityName(names: Map<string, number>): string {
+  const isCaps = (s: string) => s === s.toUpperCase();
+  const best = [...names.entries()].sort((a, b) => Number(isCaps(a[0])) - Number(isCaps(b[0])) || b[1] - a[1])[0]?.[0] ?? '';
+  return isCaps(best) ? best.toLowerCase().replace(/(^|[\s(/-])\p{L}/gu, (m) => m.toUpperCase()) : best;
+}
+
+/**
+ * Ringkasan penjualan per kota dari customer teridentifikasi (order valid saja). Urut jumlah customer terbanyak.
+ * Penulisan kota yang hanya beda huruf besar/kecil/spasi digabung ("KOTA BEKASI" = "Kota Bekasi"); "Bekasi" dan
+ * "Kabupaten Bekasi" tetap terpisah karena tidak bisa dipastikan kota atau kabupaten.
+ * `channel` (opsional) = hanya customer dengan channel akuisisi (order pertama) tsb.
+ */
+export function cityStats(view: CustomerView, channel = ''): CityStat[] {
+  return memo(view, `kota|${channel}`, () => {
+    const map = new Map<string, CityStat & { prov: Map<string, number>; names: Map<string, number> }>();
+    for (const c of view.customers) {
+      if (!c.kota || (channel && c.firstChannel !== channel)) continue;
+      const key = c.kota.trim().replace(/\s+/g, ' ').toLowerCase();
+      let s = map.get(key);
+      if (!s) map.set(key, (s = { kota: '', provinsi: '', customers: 0, repeaters: 0, active: 0, orders: 0, qty: 0, omzet: 0, prov: new Map(), names: new Map() }));
+      s.customers++;
+      if (c.orders > 1) s.repeaters++;
+      if (c.status === 'Aktif') s.active++;
+      s.orders += c.orders;
+      s.qty += c.qty;
+      s.omzet += c.spend;
+      s.names.set(c.kota, (s.names.get(c.kota) ?? 0) + 1);
+      if (c.provinsi) s.prov.set(c.provinsi, (s.prov.get(c.provinsi) ?? 0) + 1);
+    }
+    return [...map.values()]
+      .map(({ prov, names, ...s }) => ({ ...s, kota: cityName(names), provinsi: mostCommon(prov) }))
+      .sort((a, b) => b.customers - a.customers || b.omzet - a.omzet);
+  });
+}
+
+/** Channel akuisisi (channel order pertama) beserta jumlah customer-nya, terbanyak dulu. */
+export function acquisitionChannels(view: CustomerView): [string, number][] {
+  return memo(view, 'channel-akuisisi', () => {
+    const map = new Map<string, number>();
+    for (const c of view.customers) if (c.firstChannel) map.set(c.firstChannel, (map.get(c.firstChannel) ?? 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  });
+}
