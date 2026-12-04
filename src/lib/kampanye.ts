@@ -3,7 +3,7 @@
 // customer yang closing pindah segmen, jadi tanpa snapshot hasilnya tidak bisa diukur.
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import type { Dataset, Order } from './dataset';
-import { pool } from './db';
+import { ensureColumns, nowWib, pool } from './db';
 import { CHANNEL_CRM, PRODUCT_FILTERS } from './normalize';
 import type { SegmentId } from './rfm';
 
@@ -31,6 +31,8 @@ export interface CampaignMember {
   lastDate: string; // order terakhir sebelum kampanye
   orders: number;
   spend: number;
+  validAt: string | null; // closing sudah dicocokkan dengan closingan tim
+  validBy: string;
 }
 
 export interface CampaignInput {
@@ -42,10 +44,10 @@ export interface CampaignInput {
   targetCr: number;
 }
 
-const tablesReady = globalThis as unknown as { crmKampanyeTables?: Promise<void> };
+const tablesReady = globalThis as unknown as { crmKampanyeTablesV2?: Promise<void> };
 
 function ensureTables(): Promise<void> {
-  tablesReady.crmKampanyeTables ??= Promise.all([
+  tablesReady.crmKampanyeTablesV2 ??= Promise.all([
     pool.query(
       `CREATE TABLE IF NOT EXISTS ${CAMPAIGN_TABLE} (
          id INT AUTO_INCREMENT PRIMARY KEY,
@@ -75,12 +77,19 @@ function ensureTables(): Promise<void> {
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
     ),
   ])
+    // Validasi closing (dicocokkan dengan closingan tim) ditambahkan belakangan.
+    .then(() =>
+      ensureColumns(CAMPAIGN_MEMBER_TABLE, {
+        valid_pada: "DATETIME NULL COMMENT 'closing dicocokkan & dinyatakan valid'",
+        valid_oleh: 'VARCHAR(50) NULL',
+      }),
+    )
     .then(() => undefined)
     .catch((err) => {
-      tablesReady.crmKampanyeTables = undefined;
+      tablesReady.crmKampanyeTablesV2 = undefined;
       throw err;
     });
-  return tablesReady.crmKampanyeTables;
+  return tablesReady.crmKampanyeTablesV2;
 }
 
 function toCampaign(row: RowDataPacket): Campaign {
@@ -127,6 +136,8 @@ export async function loadMembers(id: number): Promise<CampaignMember[]> {
     lastDate: row.terakhir_beli ?? '',
     orders: row.jumlah_order,
     spend: Number(row.total_belanja),
+    validAt: row.valid_pada ?? null,
+    validBy: row.valid_oleh ?? '',
   }));
   cache.set(id, members);
   return members;
@@ -138,7 +149,17 @@ function snapshotMembers(ds: Dataset, segment: SegmentId, produk: string): Campa
   if (!view) throw new Error(`View produk ${produk} belum dimuat`);
   return view.customers
     .filter((c) => c.segment === segment)
-    .map((c) => ({ phone: c.phone, name: c.name, kota: c.kota, crm: c.crm, lastDate: c.lastDate, orders: c.orders, spend: c.spend }));
+    .map((c) => ({
+      phone: c.phone,
+      name: c.name,
+      kota: c.kota,
+      crm: c.crm,
+      lastDate: c.lastDate,
+      orders: c.orders,
+      spend: c.spend,
+      validAt: null,
+      validBy: '',
+    }));
 }
 
 async function saveMembers(id: number, members: CampaignMember[]) {
@@ -180,6 +201,19 @@ export async function resnapshotCampaign(ds: Dataset, campaign: Campaign) {
   ]);
 }
 
+/** Tandai closing customer (`phones`) valid atau batalkan validasinya. */
+export async function setClosingValid(id: number, phones: string[], valid: boolean, by: string): Promise<void> {
+  if (!phones.length) return;
+  await ensureTables();
+  memberCache.crmKampanyeMembers?.delete(id);
+  for (let i = 0; i < phones.length; i += 1000) {
+    await pool.query(
+      `UPDATE ${CAMPAIGN_MEMBER_TABLE} SET valid_pada = ?, valid_oleh = ? WHERE kampanye_id = ? AND hp IN (?)`,
+      [valid ? nowWib() : null, valid ? by : null, id, phones.slice(i, i + 1000)],
+    );
+  }
+}
+
 export async function deleteCampaign(id: number) {
   await ensureTables();
   memberCache.crmKampanyeMembers?.delete(id);
@@ -195,9 +229,9 @@ export function campaignStatus(ds: Dataset, c: Campaign): CampaignStatus {
   return 'Berjalan';
 }
 
-/** Jumlah customer closing yang dibutuhkan untuk mencapai target CR. */
-export function targetClosing(c: Campaign): number {
-  return Math.ceil((c.targetCr / 100) * c.targetCount);
+/** Jumlah customer closing yang dibutuhkan untuk mencapai target CR dari `targetCount` customer. */
+export function targetClosing(c: Campaign, targetCount = c.targetCount): number {
+  return Math.ceil((c.targetCr / 100) * targetCount);
 }
 
 export interface MemberResult extends CampaignMember {
@@ -207,16 +241,28 @@ export interface MemberResult extends CampaignMember {
   closingCs: string;
   closingSpend: number;
   closingQty: number;
+  /**
+   * Order pertama (produk apa pun) setelah terakhir beli di daftar tapi sebelum kampanye mulai. Customer ini sudah beli lagi
+   * sebelum di-treatment, jadi bukan target lagi (kecuali tetap closing selama kampanye).
+   */
+  boughtBefore: Order | null;
 }
 
 export interface CampaignProgress {
   members: MemberResult[];
   closing: number;
-  cr: number; // 0-1
+  boughtBefore: number; // customer yang sudah beli sebelum kampanye mulai dan belum closing; tidak dihitung target
+  target: number; // customer yang dihitung target = daftar - boughtBefore
+  cr: number; // 0-1, closing ÷ target
   needed: number; // jumlah closing untuk mencapai target
   omzet: number;
   qty: number;
   viaCrm: number; // customer yang closing pertamanya lewat channel CRM
+}
+
+/** Sudah beli lagi sebelum kampanye mulai dan tidak closing selama kampanye: dikeluarkan dari daftar treatment. */
+export function isBoughtBefore(m: MemberResult): boolean {
+  return !!m.boughtBefore && !m.closingDate;
 }
 
 /**
@@ -238,14 +284,19 @@ export function campaignProgress(ds: Dataset, c: Campaign, members: CampaignMemb
       closingCs: first?.cs ?? '',
       closingSpend: orders.reduce((s, o) => s + o.total, 0),
       closingQty: orders.reduce((s, o) => s + o.qty, 0),
+      boughtBefore: (ds.ordersByPhone.get(m.phone) ?? []).find((o) => o.date > m.lastDate && o.date < c.mulai) ?? null,
     };
   });
   const closed = results.filter((r) => r.closingDate);
+  const boughtBefore = results.filter(isBoughtBefore).length;
+  const target = c.targetCount - boughtBefore;
   return {
     members: results,
     closing: closed.length,
-    cr: c.targetCount ? closed.length / c.targetCount : 0,
-    needed: targetClosing(c),
+    boughtBefore,
+    target,
+    cr: target > 0 ? closed.length / target : 0,
+    needed: targetClosing(c, target),
     omzet: closed.reduce((s, r) => s + r.closingSpend, 0),
     qty: closed.reduce((s, r) => s + r.closingQty, 0),
     viaCrm: closed.filter((r) => r.closingChannel === CHANNEL_CRM).length,

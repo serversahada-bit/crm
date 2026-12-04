@@ -270,13 +270,21 @@ function ImportMatriksForm({ month, divisi }: { month: string; divisi: Divisi })
         </label>
       </div>
       <label className="field">
-        <span>Tempel data dari Google Sheet</span>
-        <textarea className="input-text promo-import" name="data" rows={8} required placeholder={'1\tFirst Response Time CRM\t30 menit\t60 menit\t...\t...'} />
+        <span>File dari HC (.xlsx / .csv)</span>
+        <input className="input-text" type="file" name="file" accept=".xlsx,.csv,text/csv" />
       </label>
       <p className="muted-small">
-        Buka tab divisi (mis. CS CRM-OKT), blok kolom NO sampai KOREKSI, lalu Ctrl+C dan tempel di sini. Tab Akuisisi berisi Meta (kiri) dan
-        Google (kanan): tempel masing-masing dengan memilih divisinya. Matriks divisi itu di bulan itu akan diganti hasil impor.
+        File spreadsheet yang diisi HC: download dari Google Sheet sebagai .xlsx, lalu upload. Kolom dikenali dari judulnya (MATRIKS / KPI, NORM /
+        TARGET, RESULT / REALISASI, ARGUMENT, KOREKSI). Bila ada sheet bernama sama dengan divisi, sheet itu yang dipakai.
       </p>
+      <details className="paste-alt">
+        <summary>atau tempel dari Google Sheet</summary>
+        <label className="field">
+          <span>Tempel data (kolom NO sampai KOREKSI)</span>
+          <textarea className="input-text promo-import" name="data" rows={6} placeholder={'1\tFirst Response Time CRM\t30 menit\t60 menit\t...\t...'} />
+        </label>
+      </details>
+      <p className="muted-small">Matriks divisi itu di bulan itu akan diganti hasil impor.</p>
       <FormMessage state={state} />
       <SubmitButton pending="Mengimpor...">Impor</SubmitButton>
     </form>

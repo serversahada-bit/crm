@@ -2,8 +2,8 @@
 
 import { useActionState, useState } from 'react';
 import Form from 'next/form';
-import { Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { deleteJadwalPromoAction, saveJadwalPromo } from '@/app/(crm)/jadwal-promo/actions';
+import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { deleteJadwalPromoAction, saveJadwalPromo, uploadJadwalPromo } from '@/app/(crm)/jadwal-promo/actions';
 import { JadwalPromoRecord, JP_PRODUCTS, jpProductLabel, JpProduct, promoUpsell, sumCapaian, VALUE_CREATION } from '@/lib/jadwalPromoForm';
 import { parseMoney } from '@/lib/promoForm';
 import type { FormState } from '@/lib/userForm';
@@ -26,6 +26,8 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
   const [query, setQuery] = useState('');
   const [editor, setEditor] = useState<{ record: JadwalPromoRecord | null; key: number } | null>(null);
   const [flash, setFlash] = useState('');
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadKey, setUploadKey] = useState(0);
 
   const q = query.trim().toLowerCase();
   const shown = records.filter(
@@ -78,6 +80,16 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
             </div>
           </label>
           <div className="promo-toolbar-actions">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setUploadKey((k) => k + 1);
+                setUploadOpen(true);
+              }}
+            >
+              <Upload size={15} /> Upload File
+            </button>
             <a className="btn-ghost" href={`/api/export/jadwal-promo?bulan=${month}`}>
               <Download size={15} /> Export
             </a>
@@ -243,6 +255,9 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
         </div>
       </section>
 
+      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Jadwal Promo">
+        <UploadPromoForm key={uploadKey} month={month} />
+      </Modal>
       <Modal open={!!editor} onClose={() => setEditor(null)} title={editor?.record ? 'Edit Jadwal Promo' : 'Tambah Jadwal Promo'}>
         {editor && (
           <JadwalPromoForm
@@ -403,6 +418,37 @@ function JadwalPromoForm({
         </button>
         <SubmitButton pending="Menyimpan...">{record ? 'Simpan perubahan' : 'Simpan'}</SubmitButton>
       </div>
+    </form>
+  );
+}
+
+/** Upload file Excel / CSV jadwal promo; bulan yang ada di file diganti isinya. */
+function UploadPromoForm({ month }: { month: string }) {
+  const [state, action] = useActionState(uploadJadwalPromo, undefined);
+  return (
+    <form action={action} className="auth-form">
+      <input type="hidden" name="bulan" value={month} />
+      <p className="muted-small">
+        Isi jadwal promo sebulan di Excel / Google Sheet (download sebagai .xlsx atau .csv), lalu upload di sini. Kolom dikenali dari judulnya,
+        jadi urutannya bebas. Promo semua bulan yang ada di file <strong>menggantikan</strong> isi bulan tsb, jadi upload ulang tidak membuat data dobel.
+      </p>
+      <a className="link" href={`/api/export/jadwal-promo?template=1&bulan=${month}`}>
+        <FileSpreadsheet size={14} /> Download template Excel
+      </a>
+      <label className="field">
+        <span>File (.xlsx / .csv)</span>
+        <input className="input-text" type="file" name="file" accept=".xlsx,.csv,text/csv" required />
+      </label>
+      <ul className="muted-small upload-hints">
+        <li>
+          <strong>Tanggal Mulai Blast</strong>: tanggal (mis. 05/12/2026), atau tulis &quot;All day&quot; untuk promo sebulan penuh.
+        </li>
+        <li>
+          <strong>Produk</strong>: Gamamilk, Premium, Plus, Sereal, G&apos;Nait, Pheno Body. Beberapa produk dipisah koma, atau &quot;Semua&quot;.
+        </li>
+      </ul>
+      <FormMessage state={state} />
+      <SubmitButton pending="Mengupload...">Upload</SubmitButton>
     </form>
   );
 }

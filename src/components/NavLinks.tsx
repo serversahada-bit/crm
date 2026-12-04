@@ -37,7 +37,7 @@ const NAV_GROUPS = {
     { href: '/kampanye', label: 'Kampanye Treatment', icon: Target },
     { href: '/retur', label: 'Customer Retur', icon: PackageX },
   ],
-  // Halaman input tim CRM (dulu Google Sheet).
+  // Halaman tim CRM (dulu Google Sheet): sebagian diisi tim, sebagian otomatis dari data.
   input: [
     { href: '/aktivitas', label: 'Daily Activity', icon: ListChecks },
     { href: '/jadwal-promo', label: 'Jadwal Promo CRM', icon: CalendarRange },

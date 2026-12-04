@@ -29,7 +29,7 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
             </Suspense>
           </div>
           <div>
-            <div className="nav-section-title">Input Tim CRM</div>
+            <div className="nav-section-title">Tim CRM</div>
             <Suspense fallback={<NavLinks group="input" />}>
               <ActiveNavLinks group="input" />
             </Suspense>

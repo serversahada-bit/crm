@@ -6,6 +6,7 @@ import { listMonth } from '@/lib/jadwalPromo';
 import { promoUpsell, sumCapaian } from '@/lib/jadwalPromoForm';
 import { Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { JadwalPromoManager } from '@/components/JadwalPromoForms';
+import { PromoCalendar } from '@/components/PromoCalendar';
 import { formatNumber } from '@/utils/formatters';
 
 export default function JadwalPromoPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -48,6 +49,7 @@ async function JadwalPromo({ searchParams }: { searchParams: Promise<SearchParam
         <Kpi label="Capaian Box" value={formatNumber(total.box)} icon={Package} tone="purple" />
         <Kpi label="Up Sell" value={up === null ? '-' : formatNumber(up, 2)} hint="Box ÷ alamat" icon={Repeat} tone="amber" />
       </div>
+      <PromoCalendar month={month} records={records} today={today} />
       <JadwalPromoManager month={month} records={records} defaultTanggal={today.startsWith(month) ? today : `${month}-01`} />
     </>
   );

@@ -3,11 +3,13 @@ import Form from 'next/form';
 import Link from 'next/link';
 import { Repeat, ShieldAlert, UserCheck, Users, Wallet } from 'lucide-react';
 import { getView, monthLabel } from '@/lib/dataset';
-import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
+import { listMonth } from '@/lib/jadwalPromo';
+import { UpcomingPromos } from '@/components/PromoCalendar';
+import { CHANNEL_CRM, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
 import { cityStats, monthlyCustomers } from '@/lib/summary';
-import { Card, HBars, Kpi, LoadingBlock, PageHeader, ProductSelect, StackedBars } from '@/components/ui';
+import { Card, HBars, Kpi, LoadingBlock, PageHeader, ProductSelect, SplitBars, StackedBars } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent } from '@/utils/formatters';
 
 export default function DashboardPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -27,7 +29,8 @@ export default function DashboardPage({ searchParams }: { searchParams: Promise<
 async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
-  const { ds, view } = await getView(produk);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+  const [{ ds, view }, promos] = await Promise.all([getView(produk), listMonth(today.slice(0, 7))]);
   const cs = view.customers;
 
   const repeaters = cs.filter((c) => c.orders > 1).length;
@@ -46,6 +49,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
   };
   const segmentCounts = new Map(countBy(cs.map((c) => c.segment)));
   const channels = countBy(cs.map((c) => c.firstChannel));
+  const repeatersBy = new Map(countBy(cs.filter((c) => c.orders > 1).map((c) => c.firstChannel)));
   // Sama dengan halaman /kota: penulisan kota yang hanya beda huruf besar/kecil digabung.
   const cities = cityStats(view)
     .slice(0, 10)
@@ -78,6 +82,14 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
         />
         <Kpi label="Omzet Customer" value={formatCompactRupiah(omzet)} hint={`Rata-rata ${formatCompactRupiah(cs.length ? omzet / cs.length : 0)} / customer`} icon={Wallet} tone="amber" />
       </div>
+
+      <Card
+        title="Jadwal Promo Bulan Ini"
+        description="Promo yang sedang / akan berjalan, dari menu Jadwal Promo CRM."
+        actions={<Link className="link" href="/jadwal-promo">Lihat kalender →</Link>}
+      >
+        <UpcomingPromos records={promos} today={today} />
+      </Card>
 
       <Card title="Customer per Bulan" description="Jumlah customer unik yang order tiap bulan: customer baru vs customer repeat order.">
         <StackedBars
@@ -114,15 +126,22 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
       </div>
 
       <div className="grid-3">
-        <Card title="Channel Akuisisi" description="Dari mana customer pertama kali beli.">
-          <HBars items={channels.map(([label, value]) => ({ label, value }))} />
+        <Card title="Channel Akuisisi" description="Dari mana customer pertama kali beli, dan berapa persen yang lanjut repeat order.">
+          <SplitBars
+            items={channels.map(([label, value]) => ({
+              label,
+              value,
+              color: label === CHANNEL_CRM ? 'var(--success)' : 'var(--primary)',
+              sub: `${formatPercent((repeatersBy.get(label) ?? 0) / value)} lanjut RO · ${formatNumber(repeatersBy.get(label) ?? 0)} customer`,
+            }))}
+          />
         </Card>
         <Card
           title="Top 10 Kota"
           description="Jumlah customer per kota."
           actions={
             <Link className="link" href={`/kota?produk=${produk}`}>
-              Lihat semua kota →
+              Semua kota →
             </Link>
           }
         >
@@ -136,8 +155,9 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
       <div className="note">
         <ShieldAlert size={16} />
         <span>
-          {formatNumber(ds.totals.masked)} order ({formatPercent(maskedShare)}) dari marketplace memakai no. HP yang disamarkan
-          (mis. <code>******99</code>) sehingga tidak bisa dihitung sebagai customer. {formatNumber(ds.totals.cancelled)} order
+          {formatNumber(ds.totals.marketplace)} order marketplace (Shopee, TikTok, Lazada, Tokopedia) tidak dimasukkan ke data CRM.{' '}
+          {formatNumber(ds.totals.masked)} order ({formatPercent(maskedShare)}) tanpa no. HP yang valid tidak bisa dihitung sebagai
+          customer. {formatNumber(ds.totals.cancelled)} order
           batal, {formatNumber(ds.totals.retur)} order retur / gagal kirim (data tracking), dan {formatNumber(ds.totals.nonCustomer)}{' '}
           order non-customer (endorse / giveaway: CS Afia, Bagas, Dhani, FF) tidak dihitung, termasuk sebagai customer baru.{' '}
           <Link className="link" href="/retur">

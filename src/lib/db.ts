@@ -24,6 +24,8 @@ function createPool(): mysql.Pool {
     database: process.env.DB_NAME ?? 'dataslu',
     connectionLimit: 5,
     dateStrings: true,
+    // Database diakses lewat internet: kompresi protokol MySQL memangkas waktu muat seluruh order ±150 s -> ±23 s.
+    compress: true,
     // Database di server lain (mis. Coolify lewat port publik): koneksi yang lama diam bisa diputus jaringan
     // tanpa pemberitahuan. Keep-alive menjaga koneksi tetap hidup, dan koneksi yang diam > 20 detik ditutup sendiri.
     enableKeepAlive: true,
@@ -49,3 +51,22 @@ function createPool(): mysql.Pool {
 export const pool = globalForDb.crmPool ?? createPool();
 
 if (process.env.NODE_ENV !== 'production') globalForDb.crmPool = pool;
+
+/**
+ * Tambah kolom yang belum ada ke tabel milik aplikasi (MySQL tidak punya ADD COLUMN IF NOT EXISTS).
+ * `columns` = { nama_kolom: 'definisi', ... }, mis. { valid_pada: 'DATETIME NULL' }.
+ */
+export async function ensureColumns(table: string, columns: Record<string, string>): Promise<void> {
+  const [rows] = await pool.query<mysql.RowDataPacket[]>(
+    'SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+    [table],
+  );
+  const have = new Set(rows.map((r) => String(r.name).toLowerCase()));
+  const missing = Object.entries(columns).filter(([name]) => !have.has(name.toLowerCase()));
+  if (missing.length) await pool.query(`ALTER TABLE ${table} ${missing.map(([name, ddl]) => `ADD COLUMN ${name} ${ddl}`).join(', ')}`);
+}
+
+/** Jam sekarang di WIB, "YYYY-MM-DD HH:MM:SS". Jam database (NOW() / CURRENT_TIMESTAMP) memakai UTC. */
+export function nowWib(): string {
+  return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+}

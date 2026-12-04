@@ -75,3 +75,23 @@ export async function importPertumbuhanSheet(_prev: FormState, fd: FormData): Pr
   refresh();
   return { ok: `${rows.length} bulan milik ${cs} tahun ${tahun} diimpor.` };
 }
+
+/** Target bulanan satu CS (alamat & box). Capaian dihitung otomatis dari data order, jadi tidak disimpan. */
+export async function saveTargetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const tahun = readTahun(fd);
+  if (!tahun) return { error: 'Tahun tidak valid.' };
+  const bulan = Number(field(fd, 'bulan'));
+  if (!Number.isInteger(bulan) || bulan < 1 || bulan > 12) return { error: 'Pilih bulan.' };
+  const cs = field(fd, 'cs').replace(/\s+/g, ' ').toUpperCase().slice(0, 100);
+  if (!cs) return { error: 'Nama CS wajib diisi.' };
+  const targetAlamat = intField(fd, 'target_alamat');
+  const targetBox = intField(fd, 'target_box');
+  if (targetAlamat === null && targetBox === null) return { error: 'Isi target alamat atau target box.' };
+  await upsertPertumbuhan(
+    [{ tahun, bulan, cs, targetAlamat, targetBox, capaianAlamat: null, capaianBox: null, crRo0: null, crRo1: null, upselling: null, catatan: field(fd, 'catatan').slice(0, 300) }],
+    me.username,
+  );
+  refresh();
+  return { ok: `Target ${cs} ${bulanLabel(bulan)} ${tahun} tersimpan.` };
+}

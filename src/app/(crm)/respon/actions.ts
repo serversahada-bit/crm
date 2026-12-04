@@ -2,7 +2,7 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { createRespon, deleteRespon, ResponInput, setDitagih, updateRespon } from '@/lib/respon';
+import { createRespon, deleteRespon, ResponInput, setDitagih, updateRespon, getAksi } from '@/lib/respon';
 import { isChatCategory, isResponProduct, normalizePhone } from '@/lib/responForm';
 import { DATE_RE } from '@/lib/promoForm';
 import { field, FormState } from '@/lib/userForm';
@@ -53,6 +53,8 @@ export async function saveRespon(_prev: FormState, fd: FormData): Promise<FormSt
   const input = readInput(fd);
   if (typeof input === 'string') return { error: input };
   const id = readId(fd);
+  // Rekomendasi aksi diisi koor / SPV (admin); isian CS untuk kolom ini diabaikan dan nilai lama dipertahankan.
+  if (me.role !== 'admin') input.aksi = id ? await getAksi(id) : '';
   if (id && !(await updateRespon(id, input, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
   if (!id) await createRespon(input, me.username);
   refresh();

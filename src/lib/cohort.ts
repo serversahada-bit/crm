@@ -143,7 +143,7 @@ export function cohortSummary(ds: Dataset, view: CustomerView, tahun: string, su
   });
 }
 
-/** Retensi customer baru per sumber (CSO / marketplace / CRM) untuk satu tahun cohort atau semua. */
+/** Retensi customer baru per sumber (CSO / CRM) untuk satu tahun cohort atau semua. */
 export function sourceComparison(ds: Dataset, view: CustomerView, tahun: string) {
   return memo(view, `cohort-sumber|${tahun}`, () =>
     CUSTOMER_SOURCES.map((s) => {

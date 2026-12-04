@@ -13,6 +13,8 @@ const COLUMNS: XlsxColumn[] = [
   { header: 'Provinsi', width: 18 },
   { header: 'Pertama Beli', width: 12 },
   { header: 'Terakhir Beli', width: 12 },
+  { header: 'Order Terakhir (Semua Produk)', width: 14 },
+  { header: 'Produk Order Terakhir', width: 18 },
   { header: 'Hari Sejak Order Terakhir' },
   { header: 'Jumlah Order' },
   { header: 'Jumlah RO' },
@@ -39,6 +41,9 @@ export async function GET(request: NextRequest) {
   const { view } = await getView(produk, sp.periode ?? '');
   // Produk yang pernah dibeli dihitung dari semua order, bukan hanya produk yang sedang difilter.
   const all = (await getView('all')).view;
+  // Order terakhir dari semua produk & semua tahun: segmen RFM per produk / per tahun bisa berisi customer
+  // yang sebenarnya baru beli produk lain atau beli lagi di tahun berikutnya. Dicek dulu sebelum blast.
+  const latestOf = (phone: string) => all.byPhone.get(phone);
   const rows = filterCustomers(view, readCustomerFilters(sp)).map((c) => [
     c.name,
     c.phone, // tanpa +, spasi, atau -; disimpan sebagai teks agar tidak jadi 6,28E+12 di Excel
@@ -47,6 +52,8 @@ export async function GET(request: NextRequest) {
     c.provinsi,
     c.firstDate,
     c.lastDate,
+    latestOf(c.phone)?.lastDate ?? c.lastDate,
+    PRODUCT_LABEL[latestOf(c.phone)?.lastProduct ?? c.lastProduct],
     c.recency,
     c.orders,
     c.ro,

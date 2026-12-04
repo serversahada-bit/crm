@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { PRODUCT_FILTERS } from '@/lib/normalize';
 import type { CustomerStatus } from '@/lib/dataset';
 import { SEGMENT_BY_ID, SegmentId } from '@/lib/rfm';
-import { formatNumber } from '@/utils/formatters';
+import { formatNumber, formatPercent } from '@/utils/formatters';
 import { AutoSubmitSelect } from './ShellControls';
 
 export function PageHeader({ title, description, children }: { title: string; description: string; children?: React.ReactNode }) {
@@ -77,7 +77,9 @@ export function StackedBars({
   series: BarSeries[];
   format?: (v: number) => string;
 }) {
-  const max = Math.max(...data.map((d) => series.reduce((s, x) => s + (d.values[x.key] ?? 0), 0))) || 1;
+  // Nilai kosong / NaN (mis. bulan retensi yang belum ada datanya) dihitung 0, supaya skala tidak rusak.
+  const value = (d: { values: Record<string, number> }, key: string) => (Number.isFinite(d.values[key]) ? d.values[key] : 0);
+  const max = Math.max(0, ...data.map((d) => series.reduce((s, x) => s + value(d, x.key), 0))) || 1;
   return (
     <div>
       <div className="legend">
@@ -89,13 +91,14 @@ export function StackedBars({
       </div>
       <div className="vbars">
         {data.map((d) => {
-          const total = series.reduce((s, x) => s + (d.values[x.key] ?? 0), 0);
-          const tip = `${d.label}\n` + series.map((s) => `${s.label}: ${format(d.values[s.key] ?? 0)}`).join('\n');
+          const total = series.reduce((s, x) => s + value(d, x.key), 0);
+          const tip = `${d.label}\n` + series.map((s) => `${s.label}: ${format(value(d, s.key))}`).join('\n');
           return (
             <div className="vbar" key={d.label} title={tip}>
               <div className="vbar-stack" style={{ height: `${(total / max) * 100}%` }}>
                 {series.map((s) => (
-                  <div key={s.key} style={{ flexGrow: d.values[s.key] ?? 0, background: s.color }} />
+                  // flex-grow dinormalkan ke total: nilai pecahan (mis. 0,2 = 20%) tidak boleh membuat batang terisi sebagian.
+                  <div key={s.key} style={{ flexGrow: total ? value(d, s.key) / total : 0, background: s.color }} />
                 ))}
               </div>
               <span className="vbar-label">{d.label}</span>
@@ -133,6 +136,39 @@ export function HBars({
         </div>
       ))}
     </div>
+  );
+}
+
+/** Pembagian proporsi: satu batang bertumpuk + daftar label, angka, dan persen. */
+export function SplitBars({
+  items,
+  format = (v) => formatNumber(v),
+}: {
+  items: { label: React.ReactNode; value: number; color: string; sub?: React.ReactNode }[];
+  format?: (v: number) => string;
+}) {
+  const total = items.reduce((s, i) => s + i.value, 0) || 1;
+  return (
+    <>
+      <div className="split-bar" aria-hidden>
+        {items.map((item, idx) => (
+          <div key={idx} style={{ flexGrow: item.value / total, background: item.color }} />
+        ))}
+      </div>
+      <ul className="split-list">
+        {items.map((item, idx) => (
+          <li key={idx}>
+            <i style={{ background: item.color }} />
+            <span className="split-label">
+              {item.label}
+              {item.sub && <small>{item.sub}</small>}
+            </span>
+            <strong>{format(item.value)}</strong>
+            <span className="split-share">{formatPercent(item.value / total, 0)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

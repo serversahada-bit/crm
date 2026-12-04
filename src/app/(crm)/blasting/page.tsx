@@ -2,7 +2,8 @@ import { Suspense } from 'react';
 import { CheckCheck, Database, Megaphone, Percent } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { param, SearchParams } from '@/lib/params';
-import { listMonth, listSuggestions } from '@/lib/blasting';
+import { listMonth, listRange, listSuggestions } from '@/lib/blasting';
+import { BlastHistory } from '@/components/BlastHistory';
 import { deliveryRate, sumBlast } from '@/lib/blastingForm';
 import { Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { BlastingManager } from '@/components/BlastingForms';
@@ -34,7 +35,10 @@ async function Blasting({ searchParams }: { searchParams: Promise<SearchParams> 
   const bulanParam = param(sp, 'bulan');
   const month = /^\d{4}-\d{2}$/.test(bulanParam) ? bulanParam : today.slice(0, 7);
 
-  const [records, suggestions] = await Promise.all([listMonth(month), listSuggestions()]);
+  // Riwayat per data memakai 90 hari terakhir, tidak terikat bulan yang dipilih.
+  const HISTORY_DAYS = 90;
+  const historyFrom = new Date(Date.parse(today) - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const [records, suggestions, history] = await Promise.all([listMonth(month), listSuggestions(), listRange(historyFrom, today)]);
   const total = sumBlast(records);
   const rate = deliveryRate(total);
   const csCount = new Set(records.map((r) => r.cs)).size;
@@ -47,6 +51,7 @@ async function Blasting({ searchParams }: { searchParams: Promise<SearchParams> 
         <Kpi label="Data Ter-Blast" value={formatNumber(total.terblast)} icon={CheckCheck} tone="emerald" />
         <Kpi label="% Terkirim" value={rate === null ? '-' : formatPercent(rate, 1)} hint="Ter-blast ÷ jumlah data" icon={Percent} tone="amber" />
       </div>
+      <BlastHistory records={history} today={today} sp={sp} days={HISTORY_DAYS} />
       <BlastingManager month={month} records={records} suggestions={suggestions} defaultTanggal={today.startsWith(month) ? today : `${month}-01`} />
     </>
   );

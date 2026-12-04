@@ -3,7 +3,7 @@
 import { refresh } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { getDataset } from '@/lib/dataset';
-import { addTeamMember, assignManually, distributeNewCustomers, removeTeamMember, setTeamMemberActive } from '@/lib/pembagian';
+import { addTeamMember, assignManually, distributeNewCustomers, removeTeamMember, setMode, setTeamMemberActive, updateTeamMember } from '@/lib/pembagian';
 import { field, FormState } from '@/lib/userForm';
 
 export async function addMember(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -28,10 +28,36 @@ export async function removeMember(fd: FormData) {
   refresh();
 }
 
+/** Tombol "Bagikan sekarang" / "Bagikan sesuai usulan": jalan juga saat mode manual. */
 export async function distributeNow(): Promise<void> {
   await requireAdmin();
-  await distributeNewCustomers(await getDataset());
+  await distributeNewCustomers(await getDataset(), true);
   refresh();
+}
+
+export async function setModeAction(fd: FormData) {
+  const me = await requireAdmin();
+  await setMode(field(fd, 'mode') === 'manual' ? 'manual' : 'otomatis', me.username);
+  refresh();
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Porsi jatah harian, jadwal cuti / sakit, dan catatan satu anggota tim. */
+export async function updateMemberAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  await requireAdmin();
+  const nama = field(fd, 'nama');
+  const porsi = Number(field(fd, 'porsi'));
+  if (!nama) return { error: 'Anggota tidak ditemukan.' };
+  if (!Number.isInteger(porsi) || porsi < 0 || porsi > 5) return { error: 'Porsi harus 0 sampai 5.' };
+  const liburMulai = field(fd, 'libur_mulai') || null;
+  const liburSampai = field(fd, 'libur_sampai') || null;
+  if ((liburMulai && !DATE_RE.test(liburMulai)) || (liburSampai && !DATE_RE.test(liburSampai))) return { error: 'Tanggal cuti tidak valid.' };
+  if (liburMulai && !liburSampai) return { error: 'Isi juga tanggal selesai cuti / sakit.' };
+  if (liburMulai && liburSampai && liburSampai < liburMulai) return { error: 'Tanggal selesai cuti harus sesudah tanggal mulai.' };
+  await updateTeamMember(nama, { porsi, liburMulai, liburSampai, catatan: field(fd, 'catatan').slice(0, 150) });
+  refresh();
+  return { ok: `Pengaturan ${nama} tersimpan.` };
 }
 
 /** Ubah CRM pemegang customer dari halaman detail customer. */

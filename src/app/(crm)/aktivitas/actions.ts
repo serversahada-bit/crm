@@ -1,7 +1,8 @@
 'use server';
 
 import { refresh } from 'next/cache';
-import { requireUser } from '@/lib/auth';
+import { requireAdmin, requireUser } from '@/lib/auth';
+import { addTask, EVERYONE, removeTask, setCheck } from '@/lib/checklist';
 import { createAktivitas, deleteAktivitas, replaceImported, updateAktivitas } from '@/lib/aktivitas';
 import { AktivitasInput, isAktivitasStatus, parseAktivitasSheet } from '@/lib/aktivitasForm';
 import { TIME_RE } from '@/lib/blastingForm';
@@ -76,4 +77,35 @@ export async function importAktivitasSheet(_prev: FormState, fd: FormData): Prom
   return {
     ok: `${rows.length} aktivitas dari ${people} orang diimpor untuk ${formatDate(tanggal)}${skipped ? `, ${skipped} baris dilewati karena nama/status tidak terbaca` : ''}.`,
   };
+}
+
+/** Centang / batal centang satu tugas rutin. CS hanya boleh mencentang lembar kerjanya sendiri. */
+export async function toggleTaskAction(fd: FormData) {
+  const me = await requireUser();
+  const tanggal = field(fd, 'tanggal');
+  const taskId = Number(field(fd, 'tugas'));
+  const nama = field(fd, 'nama').toUpperCase();
+  if (!validDate(tanggal) || !Number.isInteger(taskId) || taskId <= 0 || !nama) return;
+  if (me.role !== 'admin' && (me.namaCs ?? '').toUpperCase() !== nama) return;
+  await setCheck(tanggal, taskId, nama, field(fd, 'done') === '1', me.username);
+  refresh();
+}
+
+/** Admin menambah tugas rutin untuk semua orang (nama kosong) atau satu orang. */
+export async function addTaskAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireAdmin();
+  const tugas = clean(field(fd, 'tugas'), 300);
+  if (!tugas) return { error: 'Tugas wajib diisi.' };
+  const nama = clean(field(fd, 'nama'), 100).toUpperCase() || EVERYONE;
+  await addTask(nama, tugas, me.username);
+  refresh();
+  return { ok: `Tugas "${tugas}" ditambahkan untuk ${nama || 'semua orang'}.` };
+}
+
+export async function removeTaskAction(fd: FormData) {
+  await requireAdmin();
+  const id = Number(field(fd, 'id'));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await removeTask(id);
+  refresh();
 }

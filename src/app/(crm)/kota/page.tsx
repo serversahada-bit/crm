@@ -4,10 +4,10 @@ import Link from 'next/link';
 import { Building2, MapPin, Search, Users, Wallet } from 'lucide-react';
 import { getView } from '@/lib/dataset';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
-import { param, SearchParams, withParams } from '@/lib/params';
+import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { acquisitionChannels, cityStats, CityStat } from '@/lib/summary';
 import { AutoSubmitSelect } from '@/components/ShellControls';
-import { Empty, Kpi, LoadingBlock, PageHeader, ProductSelect } from '@/components/ui';
+import { Empty, Kpi, LoadingBlock, PageHeader, Pagination, ProductSelect } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
 export default function KotaPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -23,6 +23,8 @@ export default function KotaPage({ searchParams }: { searchParams: Promise<Searc
     </>
   );
 }
+
+const PAGE_SIZE = 50;
 
 const SORTS: { value: string; label: string; key: (s: CityStat) => number }[] = [
   { value: 'customer', label: 'Customer terbanyak', key: (s) => s.customers },
@@ -52,6 +54,10 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const totalOmzet = all.reduce((s, c) => s + c.omzet, 0);
   const shownCustomers = shown.reduce((s, c) => s + c.customers, 0);
   const shownOmzet = shown.reduce((s, c) => s + c.omzet, 0);
+  // Ribuan kota dirender sekaligus membuat halaman berat; tampilkan per halaman.
+  const totalPages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const page = Math.min(intParam(sp, 'page', 1), totalPages);
+  const offset = (page - 1) * PAGE_SIZE;
   const productLabel = PRODUCT_FILTERS.find((p) => p.value === produk)?.label ?? '';
   const scope = `Customer ${productLabel}${channel ? ` dari ${channel}` : ''}`;
 
@@ -151,9 +157,9 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((s, i) => (
+                {shown.slice(offset, offset + PAGE_SIZE).map((s, i) => (
                   <tr key={s.kota}>
-                    <td className="num muted-small">{i + 1}</td>
+                    <td className="num muted-small">{offset + i + 1}</td>
                     <td className="nowrap">
                       <Link className="link strong" href={withParams('/customers', {}, { produk, kota: s.kota })}>
                         {s.kota}
@@ -175,6 +181,7 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
             </table>
           </div>
         )}
+        <Pagination page={page} totalPages={totalPages} href={(p) => withParams('/kota', sp, { page: p })} />
       </section>
 
       <p className="muted-small">

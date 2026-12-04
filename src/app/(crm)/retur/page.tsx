@@ -2,8 +2,8 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { MessageCircle, PackageX, UserX, Wallet } from 'lucide-react';
-import { dataYears, getView, memo, ReturOrder } from '@/lib/dataset';
-import { CHANNEL_CSO, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS, PRODUCT_LABEL, waLink } from '@/lib/normalize';
+import { dataYears, getView, memo, monthLabel, ReturOrder } from '@/lib/dataset';
+import { CHANNEL_CRM, CHANNEL_CSO, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Empty, HBars, Kpi, LoadingBlock, PageHeader, Pagination, ProductSelect } from '@/components/ui';
@@ -25,6 +25,29 @@ export default function ReturPage({ searchParams }: { searchParams: Promise<Sear
   );
 }
 
+type Divisi = 'CSO' | 'CRM';
+const DIVISI_OF: Record<string, Divisi> = { [CHANNEL_CSO]: 'CSO', [CHANNEL_CRM]: 'CRM' };
+
+/** Rasio retur = order retur ÷ (order retur + order terkirim) pada kelompok yang sama. */
+interface Rate {
+  retur: number;
+  total: number;
+}
+const rateOf = (r: Rate) => (r.total ? r.retur / r.total : 0);
+const add = (map: Map<string, Rate>, key: string, retur: boolean) => {
+  let r = map.get(key);
+  if (!r) map.set(key, (r = { retur: 0, total: 0 }));
+  r.total++;
+  if (retur) r.retur++;
+};
+
+/** Persen retur dengan warna: makin tinggi makin merah. */
+function RatePill({ r }: { r: Rate }) {
+  const v = rateOf(r);
+  const tone = v >= 0.05 ? 'danger' : v >= 0.025 ? 'warning' : 'success';
+  return r.total ? <span className={`pill tone-${tone}`}>{formatPercent(v, 1)}</span> : <span className="muted-small">-</span>;
+}
+
 function countBy(rows: ReturOrder[], key: (r: ReturOrder) => string): [string, number][] {
   const map = new Map<string, number>();
   for (const r of rows) map.set(key(r) || '(tanpa keterangan)', (map.get(key(r) || '(tanpa keterangan)') ?? 0) + 1);
@@ -35,7 +58,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const tahun = param(sp, 'tahun');
-  const sumber = param(sp, 'sumber', 'cso');
+  const sumber = param(sp, 'sumber', 'semua');
   const status = param(sp, 'status');
   const cs = param(sp, 'cs');
   const { ds, view } = await getView(produk);
@@ -47,7 +70,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
     (r) =>
       (!codes || codes.includes(r.product)) &&
       (!tahun || r.date.startsWith(tahun)) &&
-      (sumber !== 'cso' || r.channel === CHANNEL_CSO),
+      (sumber === 'semua' || DIVISI_OF[r.channel] === sumber.toUpperCase()),
   );
   const rows = base
     .filter(
@@ -66,6 +89,31 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
     () => view.orders.filter((o) => o.channel === CHANNEL_CSO && (!tahun || o.date.startsWith(tahun))).length,
   );
   const csoReturns = base.filter((r) => r.channel === CHANNEL_CSO).length;
+
+  // Rasio retur per bulan & divisi, dan per CS: semua order (terkirim + retur) produk & tahun yang difilter.
+  const rates = memo(view, `retur-rasio|${tahun}`, () => {
+    const byMonth = new Map<string, Rate>(); // "bulan|divisi"
+    const byCs = new Map<string, Rate>(); // "cs|divisi"
+    const count = (o: { month: number; channel: string; cs: string; date: string }, retur: boolean) => {
+      const divisi = DIVISI_OF[o.channel];
+      if (!divisi || (tahun && !o.date.startsWith(tahun))) return;
+      add(byMonth, `${o.month}|${divisi}`, retur);
+      if (o.cs !== '-') add(byCs, `${o.cs}|${divisi}`, retur);
+    };
+    for (const o of view.orders) count(o, false);
+    for (const r of ds.returns) if (!codes || codes.includes(r.product)) count(r, true);
+    return { byMonth, byCs };
+  });
+  const months = [...new Set([...rates.byMonth.keys()].map((k) => +k.split('|')[0]))].sort((a, b) => b - a).slice(0, tahun ? 12 : 13);
+  const monthRate = (m: number, d: Divisi) => rates.byMonth.get(`${m}|${d}`) ?? { retur: 0, total: 0 };
+  const csRows = [...rates.byCs.entries()]
+    .map(([key, r]) => {
+      const [name, divisi] = key.split('|') as [string, Divisi];
+      return { name, divisi, ...r };
+    })
+    .filter((r) => r.total >= 20 && (sumber === 'semua' || r.divisi === sumber.toUpperCase()))
+    .sort((a, b) => b.retur - a.retur)
+    .slice(0, 15);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(intParam(sp, 'page', 1), totalPages);
@@ -87,10 +135,11 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
           </AutoSubmitSelect>
         </label>
         <label className="field">
-          <span>Channel</span>
+          <span>Divisi</span>
           <AutoSubmitSelect name="sumber" defaultValue={sumber}>
+            <option value="semua">Semua divisi</option>
             <option value="cso">CSO (iklan / WA)</option>
-            <option value="semua">Semua channel</option>
+            <option value="crm">CRM (repeat order)</option>
           </AutoSubmitSelect>
         </label>
         <label className="field">
@@ -134,20 +183,99 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
         <Kpi label="Nilai Order Retur" value={formatCompactRupiah(lostValue)} hint="Tidak masuk omzet customer" icon={Wallet} tone="emerald" />
       </div>
 
+      <div className="note">
+        <span>
+          Customer yang semua ordernya retur / gagal kirim dan <strong>belum pernah dikirim ulang (resend) dengan sukses</strong> tidak masuk
+          Data Customer (lihat kotak &quot;Tidak Dihitung Customer&quot;). Begitu ada 1 order yang sampai, baru dihitung sebagai customer.
+        </span>
+      </div>
+
+      <Card
+        title="Rasio Retur per Bulan"
+        description="Order retur ÷ semua order (terkirim + retur) per divisi. Hijau < 2,5%, kuning < 5%, merah ≥ 5%. Bulan terakhir bisa masih 0% karena data tracking ekspedisi belum masuk."
+      >
+          <div className="table-wrapper">
+            <table className="data-table compact crm-result">
+              <thead>
+                <tr>
+                  <th>Bulan</th>
+                  <th className="num">Retur CSO</th>
+                  <th className="num">% CSO</th>
+                  <th className="num">Retur CRM</th>
+                  <th className="num">% CRM</th>
+                  <th className="num">% Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.map((m) => {
+                  const cso = monthRate(m, 'CSO');
+                  const crm = monthRate(m, 'CRM');
+                  return (
+                    <tr key={m}>
+                      <td className="nowrap">{monthLabel(m)}</td>
+                      <td className="num">
+                        {formatNumber(cso.retur)} <span className="muted-small">/ {formatNumber(cso.total)}</span>
+                      </td>
+                      <td className="num">
+                        <RatePill r={cso} />
+                      </td>
+                      <td className="num">
+                        {formatNumber(crm.retur)} <span className="muted-small">/ {formatNumber(crm.total)}</span>
+                      </td>
+                      <td className="num">
+                        <RatePill r={crm} />
+                      </td>
+                      <td className="num">
+                        <RatePill r={{ retur: cso.retur + crm.retur, total: cso.total + crm.total }} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+      </Card>
+
       <div className="grid-2">
+        <Card title="Rasio Retur per CS" description="15 CS dengan retur terbanyak (min. 20 order). Divisi dari channel order yang ditangani.">
+          <div className="table-wrapper">
+            <table className="data-table compact crm-result">
+              <thead>
+                <tr>
+                  <th>CS</th>
+                  <th>Divisi</th>
+                  <th className="num">Order</th>
+                  <th className="num">Retur</th>
+                  <th className="num">% Retur</th>
+                </tr>
+              </thead>
+              <tbody>
+                {csRows.map((r) => (
+                  <tr key={`${r.name}|${r.divisi}`}>
+                    <td>
+                      <Link className="link strong" href={withParams('/retur', sp, { cs: r.name, page: null })}>
+                        {r.name}
+                      </Link>
+                    </td>
+                    <td>
+                      <span className={`pill tone-${r.divisi === 'CRM' ? 'success' : 'info'}`}>{r.divisi}</span>
+                    </td>
+                    <td className="num">{formatNumber(r.total)}</td>
+                    <td className="num">{formatNumber(r.retur)}</td>
+                    <td className="num">
+                      <RatePill r={r} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
         <Card title="Alasan Retur" description="Keterangan dari ekspedisi (10 terbanyak).">
           <HBars items={countBy(base, (r) => r.reason).slice(0, 10).map(([label, value]) => ({ label, value }))} color="var(--danger)" />
         </Card>
-        <Card title="Retur per CS" description="CS yang menangani order (10 terbanyak).">
-          <HBars
-            items={countBy(base, (r) => r.cs)
-              .filter(([k]) => k !== '-')
-              .slice(0, 10)
-              .map(([label, value]) => ({ label, value }))}
-            color="var(--warning)"
-          />
-        </Card>
       </div>
+
 
       <div className="table-card">
         <div className="table-toolbar">

@@ -37,7 +37,7 @@ async function TotalCount({ whereSql, args }: { whereSql: string; args: unknown[
 export default function TransaksiPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
     <>
-      <PageHeader title="Riwayat Transaksi" description="Data order mentah dari tabel data_transaksi, terbaru di atas." />
+      <PageHeader title="Riwayat Transaksi" description="Data order mentah dari tabel data_transaksi, terbaru di atas. Order marketplace (Shopee, TikTok, Lazada, Tokopedia) tidak ditampilkan." />
       <Suspense fallback={<LoadingBlock label="Memuat transaksi..." />}>
         <Transaksi searchParams={searchParams} />
       </Suspense>

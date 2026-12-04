@@ -1,15 +1,14 @@
 import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { biayaSheet } from '@/lib/laporan';
-import { listMonth } from '@/lib/biayaCrm';
+import { getDataset } from '@/lib/dataset';
+import { costReport, costReportSheets, monthParam } from '@/lib/laporanOtomatis';
 import { buildXlsxBook } from '@/lib/xlsx';
 
 export async function GET(request: NextRequest) {
   if (!(await getCurrentUser())) return new Response('Belum login', { status: 401 });
-  const bulan = request.nextUrl.searchParams.get('bulan') ?? '';
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return new Response('Parameter bulan harus YYYY-MM', { status: 400 });
+  const bulan = monthParam(request.nextUrl.searchParams.get('bulan') ?? '');
 
-  const file = await buildXlsxBook([biayaSheet(await listMonth(bulan))]);
+  const file = await buildXlsxBook(costReportSheets(await costReport(await getDataset(), bulan)));
   return new Response(new Uint8Array(file), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

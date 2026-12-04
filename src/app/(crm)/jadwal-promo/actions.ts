@@ -2,7 +2,9 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { createPromos, deletePromo, updatePromo } from '@/lib/jadwalPromo';
+import { createPromos, deletePromo, replaceMonths, updatePromo } from '@/lib/jadwalPromo';
+import { parseJadwalPromoRows } from '@/lib/jadwalPromoImport';
+import { readUploadRows } from '@/lib/xlsxRead';
 import { isJpProduct, JadwalPromoInput, JpProduct, VALUE_CREATION } from '@/lib/jadwalPromoForm';
 import { DATE_RE, parseMoney } from '@/lib/promoForm';
 import { field, FormState } from '@/lib/userForm';
@@ -63,3 +65,30 @@ export async function deleteJadwalPromoAction(fd: FormData) {
   await deletePromo(id);
   refresh();
 }
+
+/** Upload file Excel / CSV jadwal promo. Bulan yang ada di file diganti seluruhnya dengan isi file. */
+export async function uploadJadwalPromo(_prev: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const file = fd.get('file');
+  if (!(file instanceof File) || file.size === 0) return { error: 'Pilih file Excel (.xlsx) atau CSV.' };
+  if (file.size > 5 * 1024 * 1024) return { error: 'File terlalu besar (maks. 5 MB).' };
+  const bulan = field(fd, 'bulan');
+  let parsed;
+  try {
+    parsed = parseJadwalPromoRows(await readUploadRows(file), /^\d{4}-\d{2}$/.test(bulan) ? bulan : '');
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'File tidak bisa dibaca.' };
+  }
+  if (!parsed.rows.length) return { error: parsed.skipped[0] ?? 'Tidak ada promo yang terbaca di file.' };
+  await replaceMonths(parsed.months, parsed.rows, me.username);
+  refresh();
+  const months = parsed.months.map((m) => formatMonth(m)).join(', ');
+  return {
+    ok:
+      `${parsed.rows.length} promo (per produk) untuk ${months} tersimpan, menggantikan isi bulan tsb.` +
+      (parsed.skipped.length ? ` ${parsed.skipped.length} baris dilewati: ${parsed.skipped.slice(0, 3).join(' ')}` : ''),
+  };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const formatMonth = (m: string) => `${MONTHS[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`;

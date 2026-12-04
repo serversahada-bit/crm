@@ -76,7 +76,9 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
         <div className="note">
           <span>
             RFM tahun {periode}: hanya {formatNumber(cs.length)} customer yang order di tahun {periode}, dengan Frequency & Monetary dari
-            order tahun itu saja dan Recency dihitung per {formatDate(yearEnd)}.
+            order tahun itu saja dan Recency dihitung per {formatDate(yearEnd)}.{' '}
+            <strong>Jangan dipakai langsung untuk blasting:</strong> customer yang beli lagi setelah {formatDate(yearEnd)} tetap
+            masuk segmen lama. Cek kolom &quot;Order Terakhir (Semua Produk)&quot; di file Excel, atau pakai periode &quot;Semua&quot;.
           </span>
         </div>
       )}

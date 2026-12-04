@@ -5,8 +5,8 @@ import { getView } from '@/lib/dataset';
 import { campaignProgress, campaignStatus, listCampaigns, loadMembers } from '@/lib/kampanye';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { SEGMENT_BY_ID, SEGMENTS } from '@/lib/rfm';
-import { Card, Empty, LoadingBlock, PageHeader } from '@/components/ui';
-import { CreateCampaignForm } from '@/components/KampanyeForms';
+import { Empty, LoadingBlock, PageHeader } from '@/components/ui';
+import { CreateCampaignButton } from '@/components/KampanyeForms';
 import { formatDate, formatNumber, formatPercent } from '@/utils/formatters';
 
 export default function KampanyePage() {
@@ -44,15 +44,25 @@ async function KampanyeList() {
   const segmentCounts = new Map<string, number>();
   for (const c of view.customers) segmentCounts.set(c.segment, (segmentCounts.get(c.segment) ?? 0) + 1);
 
-  const list = (
+  return (
     <section className="table-card">
       <div className="table-toolbar">
         <span>
           <strong>{rows.length}</strong> kampanye · data per {formatDate(ds.refDate)}
         </span>
+        {isAdmin && (
+          <div className="toolbar-actions">
+            <CreateCampaignButton
+              segments={SEGMENTS.map((s) => ({ id: s.id, label: s.label, count: segmentCounts.get(s.id) ?? 0 }))}
+              defaultSegment="cant_lose"
+              defaultProduct={DEFAULT_PRODUCT_FILTER}
+              defaultMulai={nextMonthStart()}
+            />
+          </div>
+        )}
       </div>
       {rows.length === 0 ? (
-        <Empty>Belum ada kampanye.{isAdmin ? ' Buat kampanye pertama di samping.' : ''}</Empty>
+        <Empty>Belum ada kampanye.{isAdmin ? ' Klik "Buat Kampanye" untuk membuat yang pertama.' : ''}</Empty>
       ) : (
         <div className="table-wrapper">
           <table className="data-table compact">
@@ -80,7 +90,7 @@ async function KampanyeList() {
                   <td className="nowrap">
                     {formatDate(c.mulai)} - {c.selesai ? formatDate(c.selesai) : 'sekarang'}
                   </td>
-                  <td className="num">{formatNumber(c.targetCount)}</td>
+                  <td className="num">{formatNumber(progress.target)}</td>
                   <td className="num">
                     {formatNumber(progress.closing)} / {formatNumber(progress.needed)}
                   </td>
@@ -98,20 +108,5 @@ async function KampanyeList() {
         </div>
       )}
     </section>
-  );
-
-  if (!isAdmin) return list;
-  return (
-    <div className="grid-users">
-      {list}
-      <Card title="Buat Kampanye" description="Daftar customer segmen yang dipilih akan dibekukan sebagai target kampanye.">
-        <CreateCampaignForm
-          segments={SEGMENTS.map((s) => ({ id: s.id, label: s.label, count: segmentCounts.get(s.id) ?? 0 }))}
-          defaultSegment="cant_lose"
-          defaultProduct={DEFAULT_PRODUCT_FILTER}
-          defaultMulai={nextMonthStart()}
-        />
-      </Card>
-    </div>
   );
 }

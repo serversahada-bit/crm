@@ -53,6 +53,17 @@ export function AutoSubmitSelect(props: React.SelectHTMLAttributes<HTMLSelectEle
   );
 }
 
+/** Input (mis. bulan / tanggal) yang langsung mengirim form induknya saat nilainya diganti. */
+export function AutoSubmitInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      className={`input-text ${props.className ?? ''}`}
+      onChange={(e) => e.currentTarget.value && e.currentTarget.form?.requestSubmit()}
+    />
+  );
+}
+
 export function NavBackdrop() {
   return <div className="nav-backdrop" onClick={() => document.body.classList.remove('nav-open')} />;
 }

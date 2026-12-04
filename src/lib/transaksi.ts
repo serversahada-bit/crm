@@ -3,7 +3,7 @@ import type { RowDataPacket } from 'mysql2';
 import { START_DATE } from './config';
 import type { Dataset } from './dataset';
 import { pool } from './db';
-import { classifyChannel, classifyProduct, isCancelled, normalizePhone, parseRupiah, PRODUCT_LABEL } from './normalize';
+import { classifyChannel, classifyProduct, isCancelled, MARKETPLACE_SQL, normalizePhone, parseRupiah, PRODUCT_LABEL } from './normalize';
 import type { XlsxSheet } from './xlsx';
 
 const CANCEL_SQL = "(status REGEXP 'batal|cancel|return|retur|gagal|lost by')";
@@ -19,7 +19,8 @@ export interface TransaksiFilter {
 }
 
 export function buildWhere(ds: Dataset, f: TransaksiFilter): { whereSql: string; args: unknown[] } {
-  const where: string[] = ['time_stamp >= ?'];
+  // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) bukan data CRM, jadi tidak ditampilkan.
+  const where: string[] = ['time_stamp >= ?', `NOT ${MARKETPLACE_SQL}`];
   const args: unknown[] = [START_DATE];
   if (f.dari) {
     where.push('time_stamp >= ?');

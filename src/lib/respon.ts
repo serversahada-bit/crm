@@ -113,6 +113,13 @@ export async function updateRespon(id: number, input: ResponInput, by: string): 
   return res.affectedRows > 0;
 }
 
+/** Rekomendasi aksi yang tersimpan (diisi koor / SPV), agar tidak terhapus saat CS mengubah respon. */
+export async function getAksi(id: number): Promise<string> {
+  await ensureTable();
+  const [rows] = await pool.query<RowDataPacket[]>(`SELECT aksi FROM ${RESPON_TABLE} WHERE id = ?`, [id]);
+  return rows[0]?.aksi ?? '';
+}
+
 /** Centang / batal centang "tagih hasil" langsung dari tabel. */
 export async function setDitagih(id: number, ditagih: boolean, by: string): Promise<void> {
   await ensureTable();

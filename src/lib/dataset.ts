@@ -10,6 +10,7 @@ import {
   CustomerSource,
   DEFAULT_PRODUCT_FILTER,
   isCancelled,
+  isMarketplace,
   normalizePhone,
   parseQty,
   parseRupiah,
@@ -117,7 +118,7 @@ export interface Dataset {
   refDay: number;
   orders: Order[]; // order valid dengan no. HP yang bisa diidentifikasi
   monthly: MonthTotals[];
-  totals: { rows: number; valid: number; cancelled: number; retur: number; nonCustomer: number; masked: number; omzet: number };
+  totals: { rows: number; valid: number; cancelled: number; retur: number; nonCustomer: number; marketplace: number; masked: number; omzet: number };
   returns: ReturOrder[]; // order retur / gagal kirim dengan no. HP teridentifikasi, urut tanggal
   returnsByPhone: Map<string, ReturOrder[]>;
   failedDeliveries: Map<string, ReturInfo>; // resi retur / gagal kirim dari tabel tracking
@@ -231,12 +232,18 @@ async function loadFromDb(): Promise<Dataset> {
   const orders: Order[] = [];
   const returns: ReturOrder[] = [];
   const monthly = new Map<number, MonthTotals>();
-  const totals = { rows: 0, valid: 0, cancelled: 0, retur: 0, nonCustomer: 0, masked: 0, omzet: 0 };
+  const totals = { rows: 0, valid: 0, cancelled: 0, retur: 0, nonCustomer: 0, marketplace: 0, masked: 0, omzet: 0 };
 
   const rowIdsByPhone = new Map<string, number[]>();
   const failedRows: Dataset['failedRows'] = [];
 
   const handleRow = (row: RowDataPacket) => {
+    const channel = intern(classifyChannel(row.ket, row.tipe_pembayaran, row.adv));
+    // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) bukan data CRM: tidak dihitung sama sekali.
+    if (isMarketplace(channel)) {
+      totals.marketplace++;
+      return;
+    }
     if (row.resi && failedByResi.has(row.resi)) failedRows.push({ id: row.id, time: String(row.time_stamp ?? '') });
     const phone = normalizePhone(row.contack);
     if (phone) {
@@ -278,7 +285,7 @@ async function loadFromDb(): Promise<Dataset> {
           product: productOf(row, date),
           total,
           cs,
-          channel: intern(classifyChannel(row.ket, row.tipe_pembayaran, row.adv)),
+          channel,
           kind: failed.kind,
           reason: intern(failed.reason),
         });
@@ -307,7 +314,7 @@ async function loadFromDb(): Promise<Dataset> {
       qty: parseQty(row.jumlah ?? row.jumlah_1),
       total,
       cs,
-      channel: intern(classifyChannel(row.ket, row.tipe_pembayaran, row.adv)),
+      channel,
     });
   };
 

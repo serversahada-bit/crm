@@ -4,8 +4,8 @@ import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { getView } from '@/lib/dataset';
-import { campaignStatus, createCampaign, deleteCampaign, findCampaign, resnapshotCampaign } from '@/lib/kampanye';
-import { PRODUCT_FILTERS } from '@/lib/normalize';
+import { campaignProgress, campaignStatus, createCampaign, deleteCampaign, findCampaign, loadMembers, resnapshotCampaign, setClosingValid } from '@/lib/kampanye';
+import { normalizePhone, PRODUCT_FILTERS } from '@/lib/normalize';
 import { SEGMENTS, SegmentId } from '@/lib/rfm';
 import { field, FormState } from '@/lib/userForm';
 
@@ -46,6 +46,53 @@ export async function resnapshotAction(fd: FormData) {
   if (campaignStatus(ds, campaign) !== 'Belum mulai') return;
   await resnapshotCampaign(ds, campaign);
   refresh();
+}
+
+/** Tandai closing satu / beberapa customer (field `hp`, boleh berulang) valid, atau batalkan (valid=0). */
+export async function validateClosingAction(fd: FormData) {
+  const me = await requireAdmin();
+  const id = readId(fd);
+  const phones = fd.getAll('hp').map(String).filter((p) => /^\d{8,15}$/.test(p));
+  if (!id || !phones.length) return;
+  await setClosingValid(id, phones, field(fd, 'valid') !== '0', me.username);
+  refresh();
+}
+
+export type MatchState = { error?: string; ok?: string; unmatched?: string[] } | undefined;
+
+/**
+ * Cocokkan closing sistem dengan rekap closing tim: daftar no. HP / kode booking (dipisah baris, koma, spasi, atau tab).
+ * Closing yang cocok ditandai valid; isian tim yang tidak ditemukan sebagai closing kampanye dikembalikan untuk dicek.
+ */
+export async function matchClosingAction(_prev: MatchState, fd: FormData): Promise<MatchState> {
+  const me = await requireAdmin();
+  const campaign = await findCampaign(readId(fd));
+  if (!campaign) return { error: 'Kampanye tidak ditemukan.' };
+  const tokens = [...new Set(field(fd, 'data').split(/[\s,;]+/).map((t) => t.trim()).filter((t) => t.length >= 5))];
+  if (!tokens.length) return { error: 'Tempel daftar no. HP atau kode booking closing dari rekap tim.' };
+
+  const { ds } = await getView(campaign.produk);
+  const closed = campaignProgress(ds, campaign, await loadMembers(campaign.id)).members.filter((m) => m.closingDate);
+  const byPhone = new Map(closed.map((m) => [m.phone, m]));
+  const byBooking = new Map(closed.flatMap((m) => m.closingOrders.map((o) => [o.id.toUpperCase(), m] as const)));
+
+  const matched = new Set<string>();
+  const unmatched: string[] = [];
+  for (const t of tokens) {
+    const m = byPhone.get(normalizePhone(t) ?? '') ?? byBooking.get(t.toUpperCase());
+    if (m) matched.add(m.phone);
+    else unmatched.push(t);
+  }
+  await setClosingValid(campaign.id, [...matched], true, me.username);
+  refresh();
+  const notInTeam = closed.filter((m) => !matched.has(m.phone) && !m.validAt).length;
+  return {
+    ok:
+      `${matched.size} closing cocok dan ditandai valid.` +
+      (unmatched.length ? ` ${unmatched.length} isian tim tidak ditemukan sebagai closing kampanye ini (lihat daftar di bawah).` : '') +
+      (notInTeam ? ` ${notInTeam} closing sistem belum ada di rekap tim.` : ''),
+    unmatched: unmatched.slice(0, 100),
+  };
 }
 
 export async function deleteCampaignAction(fd: FormData) {

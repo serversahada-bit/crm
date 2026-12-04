@@ -3,7 +3,8 @@
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
 import { copyMonth, createMatriks, deleteMatriks, nextUrutan, previousMonthWith, replaceDivisi, updateMatriks } from '@/lib/matriks';
-import { divisiLabel, isDivisi, parseMatriksSheet } from '@/lib/matriksForm';
+import { divisiLabel, isDivisi, parseMatriksSheet, matriksTextFromRows } from '@/lib/matriksForm';
+import { readUploadRows } from '@/lib/xlsxRead';
 import { field, FormState } from '@/lib/userForm';
 
 // Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
@@ -66,8 +67,20 @@ export async function importMatriksSheet(_prev: FormState, fd: FormData): Promis
   const bulan = field(fd, 'bulan');
   const divisi = field(fd, 'divisi');
   if (!BULAN_RE.test(bulan) || !isDivisi(divisi)) return { error: 'Pilih bulan dan divisi.' };
-  const rows = parseMatriksSheet(field(fd, 'data'), bulan, divisi);
-  if (!rows.length) return { error: 'Tidak ada baris matriks yang terbaca. Copy kolom NO sampai KOREKSI dari tab divisi, lalu tempel di sini.' };
+  // File dari HC (Excel / CSV) diutamakan; tanpa file, pakai teks yang ditempel.
+  const file = fd.get('file');
+  let text = field(fd, 'data');
+  if (file instanceof File && file.size > 0) {
+    if (file.size > 5 * 1024 * 1024) return { error: 'File terlalu besar (maks. 5 MB).' };
+    try {
+      // Sheet bernama sama dengan divisi dipakai bila ada (mis. "CS CRM"), selain itu sheet pertama.
+      text = matriksTextFromRows(await readUploadRows(file, divisiLabel(divisi)));
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'File tidak bisa dibaca.' };
+    }
+  }
+  const rows = parseMatriksSheet(text, bulan, divisi);
+  if (!rows.length) return { error: 'Tidak ada baris matriks yang terbaca. Upload file HC (harus ada kolom MATRIKS), atau tempel kolom NO sampai KOREKSI.' };
   await replaceDivisi(bulan, divisi, rows, me.username);
   refresh();
   return { ok: `${rows.length} poin matriks ${divisiLabel(divisi)} diimpor untuk ${bulan}.` };

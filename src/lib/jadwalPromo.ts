@@ -117,6 +117,23 @@ export async function updatePromo(id: number, input: JadwalPromoInput, by: strin
   return res.affectedRows > 0;
 }
 
+/** Upload file: semua promo di bulan-bulan `months` diganti isi file (upload ulang tidak dobel), dalam satu transaksi. */
+export async function replaceMonths(months: string[], rows: JadwalPromoInput[], by: string): Promise<void> {
+  await ensureTable();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    if (months.length) await conn.query(`DELETE FROM ${JP_TABLE} WHERE bulan IN (?)`, [months]);
+    if (rows.length) await conn.query(`INSERT INTO ${JP_TABLE} (${COLS}) VALUES ?`, [rows.map((r) => values(r, by))]);
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 export async function deletePromo(id: number): Promise<void> {
   await ensureTable();
   await pool.query(`DELETE FROM ${JP_TABLE} WHERE id = ?`, [id]);

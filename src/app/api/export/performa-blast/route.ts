@@ -1,19 +1,20 @@
 import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { performaSheet } from '@/lib/laporan';
-import { listMonth } from '@/lib/performaBlast';
+import { getDataset } from '@/lib/dataset';
+import { blastReport, blastReportSheet, monthParam, REPORT_PRODUCTS } from '@/lib/laporanOtomatis';
 import { buildXlsxBook } from '@/lib/xlsx';
 
 export async function GET(request: NextRequest) {
   if (!(await getCurrentUser())) return new Response('Belum login', { status: 401 });
-  const bulan = request.nextUrl.searchParams.get('bulan') ?? '';
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return new Response('Parameter bulan harus YYYY-MM', { status: 400 });
+  const sp = request.nextUrl.searchParams;
+  const bulan = monthParam(sp.get('bulan') ?? '');
+  const produk = REPORT_PRODUCTS.some((p) => p.code === sp.get('produk')) ? sp.get('produk')! : '';
 
-  const file = await buildXlsxBook([performaSheet(await listMonth(bulan))]);
+  const file = await buildXlsxBook([blastReportSheet(await blastReport(await getDataset(), bulan, produk))]);
   return new Response(new Uint8Array(file), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="performa-blast-crm-${bulan}.xlsx"`,
+      'Content-Disposition': `attachment; filename="performa-blast-${bulan}${produk ? `-${produk}` : ''}.xlsx"`,
     },
   });
 }

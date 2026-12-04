@@ -47,11 +47,13 @@ export function ResponManager({
   records,
   suggestions,
   defaultTanggal,
+  canSetAksi,
 }: {
   month: string;
   records: ResponRecord[];
   suggestions: { cs: string[]; aksi: string[] };
   defaultTanggal: string;
+  canSetAksi: boolean; // rekomendasi aksi hanya diisi koor / SPV (admin)
 }) {
   const [cs, setCs] = useState('all');
   const [produk, setProduk] = useState<Filter<ResponProduct>>('all');
@@ -333,6 +335,7 @@ export function ResponManager({
             key={editor.key}
             record={editor.record}
             suggestions={suggestions}
+            canSetAksi={canSetAksi}
             defaults={{
               tanggal: defaultTanggal,
               cs: cs === 'all' ? '' : cs,
@@ -365,8 +368,10 @@ function ResponForm({
   defaults,
   onCancel,
   onSaved,
+  canSetAksi,
 }: {
   record: ResponRecord | null;
+  canSetAksi: boolean;
   suggestions: { cs: string[]; aksi: string[] };
   defaults: Sticky;
   onCancel: () => void;
@@ -455,15 +460,22 @@ function ResponForm({
           />
         </label>
         <div className="form-row">
-          <label className="field">
-            <span>Rekomendasi Aksi</span>
-            <input className="input-text" name="aksi" list="respon-aksi" defaultValue={record?.aksi ?? ''} maxLength={200} placeholder="mis. REFERRAL" autoComplete="off" />
-            <datalist id="respon-aksi">
-              {aksiOptions.map((a) => (
-                <option key={a} value={a} />
-              ))}
-            </datalist>
-          </label>
+          {canSetAksi ? (
+            <label className="field">
+              <span>Rekomendasi Aksi (koor / SPV)</span>
+              <input className="input-text" name="aksi" list="respon-aksi" defaultValue={record?.aksi ?? ''} maxLength={200} placeholder="mis. REFERRAL" autoComplete="off" />
+              <datalist id="respon-aksi">
+                {aksiOptions.map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+            </label>
+          ) : (
+            <div className="field">
+              <span>Rekomendasi Aksi</span>
+              <p className="muted-small readonly-field">{record?.aksi || 'Diisi oleh koor / SPV setelah respon dicatat.'}</p>
+            </div>
+          )}
           <label className="field">
             <span>Autotext</span>
             <input className="input-text" name="autotext" defaultValue={record?.autotext ?? ''} maxLength={500} placeholder="mis. proses konsultasi" autoComplete="off" />

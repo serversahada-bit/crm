@@ -3,10 +3,14 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { DISTRIBUTION_START, DISTRIBUTION_WAIT_DAYS } from './config';
 import type { Customer, Dataset } from './dataset';
-import { pool } from './db';
+import { ensureColumns, nowWib, pool } from './db';
 
 export const ASSIGNMENT_TABLE = 'crm_pembagian';
 export const TEAM_TABLE = 'crm_tim';
+export const SETTING_TABLE = 'crm_pengaturan';
+
+/** Mode pembagian: otomatis tiap data dimuat, atau manual (sistem mengusulkan, admin menekan tombol). */
+export type DistributionMode = 'otomatis' | 'manual';
 
 export interface Assignment {
   phone: string;
@@ -21,23 +25,26 @@ export interface Assignment {
 export interface TeamMember {
   nama: string;
   aktif: boolean;
+  porsi: number; // bobot jatah harian (1 = normal, 2 = dua kali lipat, 0 = tidak menerima)
+  liburMulai: string | null; // cuti / sakit: tidak menerima customer dari tanggal ini...
+  liburSampai: string | null; // ...sampai tanggal ini (inklusif)
+  catatan: string;
+}
+
+/** Anggota yang menerima customer baru pada tanggal `date` (aktif, porsi > 0, tidak sedang cuti / sakit). */
+export function isAvailable(m: TeamMember, date: string): boolean {
+  const onLeave = !!m.liburSampai && date <= m.liburSampai && (!m.liburMulai || date >= m.liburMulai);
+  return m.aktif && m.porsi > 0 && !onLeave;
 }
 
 /** Status paket diterima di tabel tracking. */
 const DELIVERED = ['Selesai', 'Completed', 'DELIVERED', 'Sampai Tujuan'];
 
-/** Waktu lokal server dalam format DATETIME MySQL. */
-function nowSql(): string {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 19).replace('T', ' ');
-}
-
-const tablesReady = globalThis as unknown as { crmPembagianTables?: Promise<void> };
+const tablesReady = globalThis as unknown as { crmPembagianTablesV2?: Promise<void> };
 
 /** Tabel tim & pembagian di database dataslu, dibuat otomatis jika belum ada. */
 function ensureTables(): Promise<void> {
-  tablesReady.crmPembagianTables ??= Promise.all([
+  tablesReady.crmPembagianTablesV2 ??= Promise.all([
     pool.query(
       `CREATE TABLE IF NOT EXISTS ${TEAM_TABLE} (
          id INT AUTO_INCREMENT PRIMARY KEY,
@@ -60,13 +67,30 @@ function ensureTables(): Promise<void> {
          KEY idx_${ASSIGNMENT_TABLE}_crm (crm)
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
     ),
+    pool.query(
+      `CREATE TABLE IF NOT EXISTS ${SETTING_TABLE} (
+         kunci VARCHAR(50) NOT NULL PRIMARY KEY,
+         nilai VARCHAR(200) NOT NULL,
+         diubah_oleh VARCHAR(50) NULL,
+         diubah_pada DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
+    ),
   ])
+    // Pembagian semi otomatis (porsi & cuti per anggota) ditambahkan belakangan.
+    .then(() =>
+      ensureColumns(TEAM_TABLE, {
+        porsi: "TINYINT NOT NULL DEFAULT 1 COMMENT 'bobot jatah harian'",
+        libur_mulai: 'DATE NULL',
+        libur_sampai: "DATE NULL COMMENT 'cuti / sakit sampai tanggal ini'",
+        catatan: "VARCHAR(150) NOT NULL DEFAULT ''",
+      }),
+    )
     .then(() => undefined)
     .catch((err) => {
-      tablesReady.crmPembagianTables = undefined;
+      tablesReady.crmPembagianTablesV2 = undefined;
       throw err;
     });
-  return tablesReady.crmPembagianTables;
+  return tablesReady.crmPembagianTablesV2;
 }
 
 function toAssignment(row: RowDataPacket): Assignment {
@@ -89,8 +113,42 @@ export async function loadAssignments(): Promise<Map<string, Assignment>> {
 
 export async function listTeam(): Promise<TeamMember[]> {
   await ensureTables();
-  const [rows] = await pool.query<RowDataPacket[]>(`SELECT nama, aktif FROM ${TEAM_TABLE} ORDER BY id`);
-  return rows.map((row) => ({ nama: row.nama, aktif: row.aktif === 1 }));
+  const [rows] = await pool.query<RowDataPacket[]>(`SELECT nama, aktif, porsi, libur_mulai, libur_sampai, catatan FROM ${TEAM_TABLE} ORDER BY id`);
+  return rows.map((row) => ({
+    nama: row.nama,
+    aktif: row.aktif === 1,
+    porsi: Number(row.porsi ?? 1),
+    liburMulai: row.libur_mulai ?? null,
+    liburSampai: row.libur_sampai ?? null,
+    catatan: row.catatan ?? '',
+  }));
+}
+
+/** Ubah porsi, jadwal cuti / sakit, dan catatan satu anggota. */
+export async function updateTeamMember(nama: string, v: { porsi: number; liburMulai: string | null; liburSampai: string | null; catatan: string }) {
+  await ensureTables();
+  await pool.query(`UPDATE ${TEAM_TABLE} SET porsi = ?, libur_mulai = ?, libur_sampai = ?, catatan = ? WHERE nama = ?`, [
+    v.porsi,
+    v.liburMulai,
+    v.liburSampai,
+    v.catatan,
+    nama,
+  ]);
+}
+
+export async function getMode(): Promise<DistributionMode> {
+  await ensureTables();
+  const [rows] = await pool.query<RowDataPacket[]>(`SELECT nilai FROM ${SETTING_TABLE} WHERE kunci = 'pembagian_mode'`);
+  return rows[0]?.nilai === 'manual' ? 'manual' : 'otomatis';
+}
+
+export async function setMode(mode: DistributionMode, by: string) {
+  await ensureTables();
+  await pool.query(
+    `INSERT INTO ${SETTING_TABLE} (kunci, nilai, diubah_oleh) VALUES ('pembagian_mode', ?, ?)
+     ON DUPLICATE KEY UPDATE nilai = VALUES(nilai), diubah_oleh = VALUES(diubah_oleh)`,
+    [mode, by],
+  );
 }
 
 export async function addTeamMember(nama: string): Promise<boolean> {
@@ -104,7 +162,7 @@ export async function setTeamMemberActive(nama: string, aktif: boolean) {
   await pool.query(`UPDATE ${TEAM_TABLE} SET aktif = ? WHERE nama = ?`, [aktif ? 1 : 0, nama]);
 }
 
-/** Hapus dari tim. Customer yang sudah dibagikan ke CRM ini tetap tercatat. */
+/** Hapus dari tim. Customer yang sudah dibagikan ke CRM ini tetap tercatat (riwayat), tidak dipindah. */
 export async function removeTeamMember(nama: string) {
   await ensureTables();
   await pool.query(`DELETE FROM ${TEAM_TABLE} WHERE nama = ?`, [nama]);
@@ -143,10 +201,23 @@ async function deliveredBookings(ids: string[]): Promise<Set<string>> {
   return delivered;
 }
 
-async function distribute(ds: Dataset): Promise<number> {
-  const team = (await listTeam()).filter((m) => m.aktif).map((m) => m.nama);
+export interface Proposal {
+  customer: Customer;
+  crm: string; // '' bila tidak ada anggota yang bisa menerima hari ini
+  cso: string;
+  bookingId: string;
+}
+
+/**
+ * Usulan pembagian customer baru CSO yang sudah siap (paket diterima, atau sudah DISTRIBUTION_WAIT_DAYS hari).
+ * Semi otomatis: tiap anggota mendapat jatah HARIAN sebanding porsinya; anggota yang cuti / sakit / porsi 0 dilewati,
+ * dan setelah kembali tidak menerima "utang" jatah hari-hari ia libur (perhitungan per hari pembagian).
+ */
+export async function proposeDistribution(ds: Dataset): Promise<{ proposals: Proposal[]; available: TeamMember[] }> {
+  const today = nowWib().slice(0, 10);
+  const available = (await listTeam()).filter((m) => isAvailable(m, today));
   const pending = pendingCustomers(ds);
-  if (!team.length || !pending.length) return 0;
+  if (!pending.length) return { proposals: [], available };
 
   const firstOrder = (c: Customer) => ds.ordersByPhone.get(c.phone)![0];
   const delivered = await deliveredBookings(pending.map((c) => firstOrder(c).id));
@@ -155,26 +226,34 @@ async function distribute(ds: Dataset): Promise<number> {
     // Order retur sudah tidak dihitung, jadi tanpa data tracking cukup ditunggu beberapa hari.
     return delivered.has(first.id) || ds.refDay - first.day >= DISTRIBUTION_WAIT_DAYS;
   });
-  if (!ready.length) return 0;
 
-  // Dibagi rata per bulan order pertama: customer berikutnya ke CRM dengan jatah paling sedikit di bulan itu.
+  // Jatah yang sudah diterima hari ini per anggota; berikutnya ke anggota dengan (jatah + 1) / porsi terkecil.
   const counts = new Map<string, number>();
-  for (const a of ds.assignments.values()) {
-    const key = `${a.firstDate.slice(0, 7)}|${a.crm}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const at = nowSql();
-  const assigned: Assignment[] = [];
-  for (const c of ready) {
-    const month = c.firstDate.slice(0, 7);
-    let crm = team[0];
-    for (const name of team) if ((counts.get(`${month}|${name}`) ?? 0) < (counts.get(`${month}|${crm}`) ?? 0)) crm = name;
-    counts.set(`${month}|${crm}`, (counts.get(`${month}|${crm}`) ?? 0) + 1);
-    assigned.push({ phone: c.phone, crm, cso: firstOrder(c).cs, firstDate: c.firstDate, method: 'otomatis', by: null, at });
-  }
+  for (const a of ds.assignments.values()) if (a.at.startsWith(today)) counts.set(a.crm, (counts.get(a.crm) ?? 0) + 1);
+  const proposals = ready.map((c) => {
+    let best: TeamMember | null = null;
+    for (const m of available) {
+      const score = ((counts.get(m.nama) ?? 0) + 1) / m.porsi;
+      if (!best || score < ((counts.get(best.nama) ?? 0) + 1) / best.porsi) best = m;
+    }
+    if (best) counts.set(best.nama, (counts.get(best.nama) ?? 0) + 1);
+    return { customer: c, crm: best?.nama ?? '', cso: firstOrder(c).cs, bookingId: firstOrder(c).id };
+  });
+  return { proposals, available };
+}
 
-  await pool.query(`INSERT IGNORE INTO ${ASSIGNMENT_TABLE} (hp, crm, cso, tgl_order, kode_booking, cara) VALUES ?`, [
-    assigned.map((a) => [a.phone, a.crm, a.cso, a.firstDate, ds.ordersByPhone.get(a.phone)![0].id, a.method]),
+async function distribute(ds: Dataset, force: boolean): Promise<number> {
+  // Mode manual: hanya dibagikan saat admin menekan tombol (force).
+  if (!force && (await getMode()) === 'manual') return 0;
+  const { proposals } = await proposeDistribution(ds);
+  const at = nowWib();
+  const assigned: Assignment[] = proposals
+    .filter((p) => p.crm)
+    .map((p) => ({ phone: p.customer.phone, crm: p.crm, cso: p.cso, firstDate: p.customer.firstDate, method: 'otomatis', by: null, at }));
+  if (!assigned.length) return 0;
+
+  await pool.query(`INSERT IGNORE INTO ${ASSIGNMENT_TABLE} (hp, crm, cso, tgl_order, kode_booking, cara, dibagi_pada) VALUES ?`, [
+    assigned.map((a) => [a.phone, a.crm, a.cso, a.firstDate, ds.ordersByPhone.get(a.phone)![0].id, a.method, at]),
   ]);
   for (const a of assigned) applyToDataset(ds, a.phone, a);
   return assigned.length;
@@ -182,9 +261,12 @@ async function distribute(ds: Dataset): Promise<number> {
 
 const running = globalThis as unknown as { crmDistributing?: Promise<number> };
 
-/** Bagikan customer baru CSO yang sudah siap ke tim CRM aktif. Mengembalikan jumlah customer yang dibagikan. */
-export function distributeNewCustomers(ds: Dataset): Promise<number> {
-  running.crmDistributing ??= distribute(ds).finally(() => {
+/**
+ * Bagikan customer baru CSO yang sudah siap ke tim CRM. Tanpa `force`, berjalan hanya bila mode otomatis
+ * (dipanggil setiap data dimuat). Mengembalikan jumlah customer yang dibagikan.
+ */
+export function distributeNewCustomers(ds: Dataset, force = false): Promise<number> {
+  running.crmDistributing ??= distribute(ds, force).finally(() => {
     running.crmDistributing = undefined;
   });
   return running.crmDistributing;
@@ -206,12 +288,12 @@ export async function assignManually(ds: Dataset, phone: string, crm: string, by
     firstDate: first?.date ?? '',
     method: 'manual',
     by,
-    at: nowSql(),
+    at: nowWib(),
   };
   await pool.query(
-    `INSERT INTO ${ASSIGNMENT_TABLE} (hp, crm, cso, tgl_order, kode_booking, cara, oleh) VALUES (?, ?, ?, ?, ?, 'manual', ?)
-     ON DUPLICATE KEY UPDATE crm = VALUES(crm), cara = 'manual', oleh = VALUES(oleh), dibagi_pada = CURRENT_TIMESTAMP`,
-    [phone, crm, assignment.cso, assignment.firstDate || null, first?.id ?? null, by],
+    `INSERT INTO ${ASSIGNMENT_TABLE} (hp, crm, cso, tgl_order, kode_booking, cara, oleh, dibagi_pada) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)
+     ON DUPLICATE KEY UPDATE crm = VALUES(crm), cara = 'manual', oleh = VALUES(oleh), dibagi_pada = VALUES(dibagi_pada)`,
+    [phone, crm, assignment.cso, assignment.firstDate || null, first?.id ?? null, by, assignment.at],
   );
   applyToDataset(ds, phone, assignment);
 }

@@ -1,21 +1,101 @@
 'use client';
 
-import { useActionState } from 'react';
-import { createCampaignAction } from '@/app/(crm)/kampanye/actions';
+import { useActionState, useState } from 'react';
+import { ListChecks, Plus } from 'lucide-react';
+import { createCampaignAction, matchClosingAction } from '@/app/(crm)/kampanye/actions';
 import { PRODUCT_FILTERS } from '@/lib/normalize';
 import { FormMessage, SubmitButton } from './AuthForms';
+import { Modal } from './Modal';
 
-export function CreateCampaignForm({
-  segments,
-  defaultSegment,
-  defaultProduct,
-  defaultMulai,
-}: {
+type CampaignFormProps = {
   segments: { id: string; label: string; count: number }[];
   defaultSegment: string;
   defaultProduct: string;
   defaultMulai: string;
-}) {
+};
+
+/** Tombol "Buat Kampanye" yang membuka form di popup. Setelah berhasil, halaman pindah ke kampanye baru. */
+export function CreateCampaignButton(props: CampaignFormProps) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState(0);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn-primary-gradient"
+        onClick={() => {
+          setKey((k) => k + 1); // form kosong lagi setiap dibuka
+          setOpen(true);
+        }}
+      >
+        <Plus size={15} /> Buat Kampanye
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Buat Kampanye">
+        <p className="muted-small modal-intro">Daftar customer segmen yang dipilih akan dibekukan sebagai target kampanye.</p>
+        <CreateCampaignForm key={key} {...props} />
+      </Modal>
+    </>
+  );
+}
+
+/** Popup untuk menempel rekap closing tim (no. HP / kode booking) dan mencocokkannya dengan closing sistem. */
+export function MatchClosingButton({ campaignId }: { campaignId: number }) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState(0);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn-primary-gradient"
+        onClick={() => {
+          setKey((k) => k + 1);
+          setOpen(true);
+        }}
+      >
+        <ListChecks size={15} /> Cocokkan dengan closingan tim
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Cocokkan dengan Closingan Tim">
+        <MatchClosingForm key={key} campaignId={campaignId} />
+      </Modal>
+    </>
+  );
+}
+
+function MatchClosingForm({ campaignId }: { campaignId: number }) {
+  const [state, action] = useActionState(matchClosingAction, undefined);
+  return (
+    <form action={action} className="auth-form">
+      <input type="hidden" name="id" value={campaignId} />
+      <p className="muted-small">
+        Copy kolom <strong>no. HP</strong> atau <strong>kode booking</strong> dari rekap closing tim (Google Sheet / Excel), lalu tempel di sini.
+        Closing yang cocok ditandai <strong>valid</strong> dan pindah ke tab &quot;Closing valid&quot;.
+      </p>
+      <label className="field">
+        <span>No. HP / kode booking closing tim</span>
+        <textarea className="input-text" name="data" rows={8} placeholder={'081234567890\n6285712345678\n261102RJBDA01'} required />
+      </label>
+      <FormMessage state={state} />
+      {state?.unmatched && state.unmatched.length > 0 && (
+        <div className="match-result">
+          <strong>Tidak ditemukan sebagai closing kampanye ini:</strong>
+          <div>
+            {state.unmatched.map((t) => (
+              <code key={t}>{t}</code>
+            ))}
+          </div>
+        </div>
+      )}
+      <SubmitButton pending="Mencocokkan...">Cocokkan</SubmitButton>
+    </form>
+  );
+}
+
+function CreateCampaignForm({
+  segments,
+  defaultSegment,
+  defaultProduct,
+  defaultMulai,
+}: CampaignFormProps) {
   const [state, action] = useActionState(createCampaignAction, undefined);
   return (
     <form action={action} className="auth-form">

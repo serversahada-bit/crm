@@ -1,19 +1,19 @@
 import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { progresSheet } from '@/lib/laporan';
-import { listMonth } from '@/lib/progres';
+import { getDataset } from '@/lib/dataset';
+import { progresReport, progresSheets } from '@/lib/progresOtomatis';
 import { buildXlsxBook } from '@/lib/xlsx';
 
 export async function GET(request: NextRequest) {
   if (!(await getCurrentUser())) return new Response('Belum login', { status: 401 });
-  const bulan = request.nextUrl.searchParams.get('bulan') ?? '';
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return new Response('Parameter bulan harus YYYY-MM', { status: 400 });
+  const sp = request.nextUrl.searchParams;
+  const r = await progresReport(await getDataset(), sp.get('bulan') ?? '', sp.get('tim') ?? '', sp.get('produk') ?? '');
 
-  const file = await buildXlsxBook([progresSheet(await listMonth(bulan))]);
+  const file = await buildXlsxBook(progresSheets(r));
   return new Response(new Uint8Array(file), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="progres-cs-${bulan}.xlsx"`,
+      'Content-Disposition': `attachment; filename="progres-cs-${r.month}${r.tim ? `-${r.tim}` : ''}.xlsx"`,
     },
   });
 }

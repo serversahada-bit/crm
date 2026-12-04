@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { getView } from '@/lib/dataset';
-import { campaignProgress, findCampaign, loadMembers } from '@/lib/kampanye';
-import { waLink } from '@/lib/normalize';
+import { campaignProgress, findCampaign, isBoughtBefore, loadMembers } from '@/lib/kampanye';
+import { titleCase, waLink } from '@/lib/normalize';
 import { buildXlsx, XlsxColumn } from '@/lib/xlsx';
 
 const COLUMNS: XlsxColumn[] = [
@@ -19,6 +19,10 @@ const COLUMNS: XlsxColumn[] = [
   { header: 'CS Closing', width: 16 },
   { header: 'Box Closing', width: 10 },
   { header: 'Omzet Closing', width: 14, money: true },
+  { header: 'Beli Lagi Sebelum Mulai', width: 14 },
+  { header: 'Kode Booking Closing', width: 22 },
+  { header: 'Validasi', width: 12 },
+  { header: 'Divalidasi Oleh', width: 14 },
 ];
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -32,7 +36,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const rows = campaignProgress(ds, campaign, await loadMembers(campaign.id))
     .members.filter(
       (m) =>
-        (tab === 'closing' ? m.closingDate : tab === 'belum' ? !m.closingDate : true) && (!crm || (m.crm || '(tanpa CRM)') === crm),
+        (tab === 'closing'
+          ? m.closingDate && !m.validAt
+          : tab === 'valid'
+            ? m.closingDate && m.validAt
+            : tab === 'belum'
+            ? !m.closingDate && !isBoughtBefore(m)
+            : tab === 'sebelum'
+              ? isBoughtBefore(m)
+              : true) && (!crm || (m.crm ? titleCase(m.crm) : '(tanpa CRM)') === crm),
     )
     .sort((a, b) => b.spend - a.spend)
     .map((m) => [
@@ -44,12 +56,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       m.lastDate,
       m.orders,
       m.spend,
-      m.closingDate ? 'Sudah closing' : 'Belum closing',
+      m.closingDate ? 'Sudah closing' : isBoughtBefore(m) ? 'Sudah beli sebelum mulai' : 'Belum closing',
       m.closingDate,
       m.closingChannel,
       m.closingCs,
       m.closingDate ? m.closingQty : null,
       m.closingDate ? m.closingSpend : null,
+      m.boughtBefore?.date ?? null,
+      m.closingOrders.map((o) => o.id).join(', '),
+      m.closingDate ? (m.validAt ? 'Valid' : 'Belum dicek') : '',
+      m.validAt ? `${m.validBy} ${m.validAt.slice(0, 10)}` : '',
     ]);
 
   const file = await buildXlsx('Kampanye', COLUMNS, rows);

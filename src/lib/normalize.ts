@@ -1,11 +1,12 @@
 // Pembersihan data mentah dari tabel data_transaksi / data_customer.
 
-export type ProductCode = 'GM' | 'GMP' | 'GMPLUS' | 'ETF' | 'PB' | 'GNAIT' | 'LAIN';
+export type ProductCode = 'GM' | 'GMP' | 'GMPLUS' | 'SEREAL' | 'ETF' | 'PB' | 'GNAIT' | 'LAIN';
 
 export const PRODUCT_LABEL: Record<ProductCode, string> = {
   GM: 'Gamamilk',
   GMP: 'Gamamilk Premium',
   GMPLUS: 'Gamamilk Plus',
+  SEREAL: 'Gamamilk Sereal',
   ETF: 'Etacefit',
   PB: 'Phenobody',
   GNAIT: 'Gnait',
@@ -14,10 +15,11 @@ export const PRODUCT_LABEL: Record<ProductCode, string> = {
 
 /** Pilihan filter produk. "gamamilk" = semua varian Gamamilk. */
 export const PRODUCT_FILTERS: { value: string; label: string; codes: ProductCode[] | null }[] = [
-  { value: 'gamamilk', label: 'Gamamilk (semua varian)', codes: ['GM', 'GMP', 'GMPLUS'] },
+  { value: 'gamamilk', label: 'Gamamilk (semua varian)', codes: ['GM', 'GMP', 'GMPLUS', 'SEREAL'] },
   { value: 'GM', label: 'Gamamilk Reguler', codes: ['GM'] },
   { value: 'GMP', label: 'Gamamilk Premium', codes: ['GMP'] },
   { value: 'GMPLUS', label: 'Gamamilk Plus', codes: ['GMPLUS'] },
+  { value: 'SEREAL', label: 'Gamamilk Sereal', codes: ['SEREAL'] },
   { value: 'ETF', label: 'Etacefit', codes: ['ETF'] },
   { value: 'PB', label: 'Phenobody', codes: ['PB'] },
   { value: 'GNAIT', label: 'Gnait', codes: ['GNAIT'] },
@@ -52,6 +54,7 @@ function matchProduct(text: string | null | undefined, allowShortCode: boolean):
   if (s.includes('GNAIT')) return 'GNAIT';
   if (s.includes('GAMAMILK PREMIUM') || (allowShortCode && /(^|[^A-Z])GMP/.test(s))) return 'GMP';
   if (s.includes('GAMAMILK PLUS')) return 'GMPLUS';
+  if (s.includes('SEREAL') || s.includes('CEREAL')) return 'SEREAL';
   if (s.includes('GAMAMILK') || (allowShortCode && /(^|[^A-Z])GM([^A-Z]|$)|^GM\d/.test(s))) return 'GM';
   return null;
 }
@@ -88,19 +91,27 @@ export function classifyChannel(ket: string | null, payment: string | null, adv:
   return CHANNEL_CSO;
 }
 
-export type CustomerSource = 'cso' | 'marketplace' | 'crm';
+/** Channel marketplace. Order dari channel ini bukan data CRM: tidak dimuat sama sekali dan tidak tampil di Riwayat Transaksi. */
+export const MARKETPLACE_CHANNELS = ['Shopee', 'TikTok', 'Lazada', 'Tokopedia'];
 
-/** Sumber customer = channel order pertamanya. */
+export function isMarketplace(channel: string): boolean {
+  return MARKETPLACE_CHANNELS.includes(channel);
+}
+
+/** Kondisi SQL (tabel data_transaksi) yang sama dengan classifyChannel untuk order marketplace. */
+export const MARKETPLACE_SQL =
+  "(CONCAT(IFNULL(LEFT(keterangan, 60), ''), ' ', IFNULL(tipe_pembayaran, '')) REGEXP 'shopee|tiktok|lazada|tokopedia')";
+
+export type CustomerSource = 'cso' | 'crm';
+
+/** Sumber customer = channel order pertamanya. Order marketplace tidak dimuat, jadi hanya CSO atau CRM. */
 export const CUSTOMER_SOURCES: { value: CustomerSource; label: string }[] = [
   { value: 'cso', label: 'CSO (iklan / WA)' },
-  { value: 'marketplace', label: 'Marketplace' },
   { value: 'crm', label: 'CRM' },
 ];
 
 export function sourceOfChannel(channel: string): CustomerSource {
-  if (channel === CHANNEL_CSO) return 'cso';
-  if (channel === CHANNEL_CRM) return 'crm';
-  return 'marketplace';
+  return channel === CHANNEL_CRM ? 'crm' : 'cso';
 }
 
 const CANCELLED = /batal|cancel|return|retur|gagal|lost by/i;
