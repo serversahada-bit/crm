@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
-import { FREQUENCY_SCORE, RECENCY_SCORE } from '@/lib/config';
+import { FREQUENCY_SCORE, RECENCY_SCORE, RECENT_BUY_DAYS } from '@/lib/config';
 import { dataYears, getView } from '@/lib/dataset';
 import { DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
@@ -77,8 +77,9 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
           <span>
             RFM tahun {periode}: hanya {formatNumber(cs.length)} customer yang order di tahun {periode}, dengan Frequency & Monetary dari
             order tahun itu saja dan Recency dihitung per {formatDate(yearEnd)}.{' '}
-            <strong>Jangan dipakai langsung untuk blasting:</strong> customer yang beli lagi setelah {formatDate(yearEnd)} tetap
-            masuk segmen lama. Cek kolom &quot;Order Terakhir (Semua Produk)&quot; di file Excel, atau pakai periode &quot;Semua&quot;.
+            Customer yang beli lagi dalam {RECENT_BUY_DAYS} hari terakhir otomatis tidak ikut daftar & Excel segmen, tapi yang beli
+            lagi lebih lama dari itu (setelah {formatDate(yearEnd)}) tetap masuk segmen lama. Cek kolom &quot;Order Terakhir (Semua
+            Produk)&quot; di file Excel, atau pakai periode &quot;Semua&quot; untuk blasting.
           </span>
         </div>
       )}
@@ -112,6 +113,12 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
                   <dd>{s.count ? formatRupiah(Math.round(s.spend / s.count)) : '-'}</dd>
                 </div>
               </dl>
+              {s.recent > 0 && (
+                <p className="muted-small">
+                  {formatNumber(s.recent)} di antaranya sudah beli lagi ({RECENT_BUY_DAYS} hari terakhir, produk lain
+                  {periode ? ' / setelah ' + periode : ''}): tidak ikut daftar & Excel, tidak perlu di-blast.
+                </p>
+              )}
               <p className="segment-action">💡 {seg.action}</p>
               <div className="segment-links">
                 <Link className="link" href={`/customers?${query}&segmen=${seg.id}`}>

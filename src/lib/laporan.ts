@@ -1,7 +1,6 @@
-// Isi sheet Excel untuk data input harian (Omset & Promo, Biaya CRM, Progres CS, Jadwal Blasting, Monitoring Respon, Nomor CRM, Daily Activity).
+// Isi sheet Excel untuk data input harian (Omset & Promo, Progres CS, Jadwal Blasting, Monitoring Respon, Nomor CRM, Daily Activity).
 // Dipakai tombol Export di tiap halaman, supaya kolomnya ada di satu tempat.
 import { AktivitasRecord, dotTime } from './aktivitasForm';
-import { BIAYA_FIELDS, BiayaRecord, biayaTotal, ONGKIR_SHARE, ongkirShare } from './biayaCrmForm';
 import { blastProductLabel, BlastRecord, deliveryRate } from './blastingForm';
 import { JadwalPromoRecord, jpProductLabel, promoUpsell } from './jadwalPromoForm';
 import { divisiLabel, MatriksRecord } from './matriksForm';
@@ -33,21 +32,6 @@ export function promoSheet(records: PromoRecord[]): XlsxSheet {
       r.by,
       r.at,
     ]),
-  };
-}
-
-export function biayaSheet(records: BiayaRecord[]): XlsxSheet {
-  return {
-    name: 'Biaya CRM',
-    columns: [
-      { header: 'Tanggal', width: 12 },
-      { header: 'Keterangan', width: 30 },
-      ...BIAYA_FIELDS.map((f) => ({ header: f.label, width: 14, money: true })),
-      { header: `${Math.round(ONGKIR_SHARE * 100)}% Ongkir`, width: 14, money: true },
-      { header: 'Total', width: 14, money: true },
-      ...EDITED,
-    ],
-    rows: records.map((r) => [r.tanggal, r.keterangan, ...BIAYA_FIELDS.map((f) => r.values[f.key]), ongkirShare(r.values), biayaTotal(r.values), r.by, r.at]),
   };
 }
 
@@ -205,7 +189,7 @@ export function jadwalPromoSheet(records: JadwalPromoRecord[]): XlsxSheet {
       { header: 'Keterangan', width: 25 },
       { header: 'Jadwal Order Desain & CW', width: 18 },
       { header: 'Jumlah Bonus', width: 11, money: true },
-      { header: 'Sisa Bonus', width: 11, money: true },
+      { header: 'Sisa Bonus Bulan Lalu', width: 14, money: true },
       { header: 'Capaian Alamat', width: 12, money: true },
       { header: 'Capaian Box', width: 12, money: true },
       { header: 'Up Sell', width: 9 },

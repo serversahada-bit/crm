@@ -69,8 +69,9 @@ button.link { background: none; border: 0; padding: 0; font: inherit; font-weigh
 .split-label small { display: block; font-size: 0.72rem; color: var(--text-muted); margin-top: 0.1rem; white-space: normal; }
 .btn-ghost.btn-sm { padding: 0.3rem 0.65rem; font-size: 0.78rem; }
 .link.muted-link { color: var(--text-muted); font-weight: 500; font-size: 0.75rem; }
-.match-result { margin-top: 0.75rem; max-height: 180px; overflow: auto; font-size: 0.8rem; background: var(--bg-surface); border-radius: var(--radius-md); padding: 0.6rem 0.8rem; }
+.match-result { margin-top: 0.75rem; max-height: 280px; overflow: auto; font-size: 0.8rem; background: var(--bg-surface); border-radius: var(--radius-md); padding: 0.6rem 0.8rem; }
 .match-result code { display: inline-block; margin: 0 0.35rem 0.25rem 0; }
+.match-result p.muted-small { margin: 0.55rem 0 0.25rem; }
 /* Lembar kerja harian (Daily Activity) */
 .checklist-layout { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 1.25rem; }
 .checklist-people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; max-height: 460px; overflow: auto; }
@@ -98,6 +99,23 @@ button.link { background: none; border: 0; padding: 0; font: inherit; font-weigh
 .task-group ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-light); border-radius: var(--radius-md); }
 .task-group li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; font-size: 0.85rem; border-bottom: 1px solid var(--border-light); }
 .task-group li:last-child { border-bottom: 0; }
+.task-group li.editing { background: var(--primary-light); }
+.task-group li > span:first-child { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.task-who { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; color: var(--text-muted); }
+.task-actions { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
+.task-form-title { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; font-size: 0.85rem; }
+.task-untuk { border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 0.6rem 0.85rem 0.85rem; margin: 0; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.task-untuk legend { font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); padding: 0 0.3rem; }
+.radio-row { display: flex; flex-wrap: wrap; gap: 1.25rem; font-size: 0.85rem; }
+.radio-row label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+.task-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0.35rem; max-height: 220px; overflow: auto; }
+.task-names label { display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.55rem; border: 1px solid var(--border-light); border-radius: var(--radius-md); font-size: 0.8rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-names label.on { background: var(--primary-light); border-color: transparent; font-weight: 600; }
+.task-names-tools { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.checklist-group + .checklist-group { margin-top: 1rem; }
+.checklist-group h4 { display: flex; align-items: baseline; gap: 0.35rem; margin: 0 0 0.25rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-secondary); }
+.checklist-group h4 span { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-muted); }
+.checklist-group h4 .checklist-count { margin-left: auto; }
 .upload-hints { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.25rem; }
 /* Kalender jadwal promo */
 .cal-allday { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.7rem 0.85rem; margin-bottom: 0.9rem; border-radius: var(--radius-md); background: var(--bg-surface); font-size: 0.8rem; }
@@ -150,6 +168,13 @@ button.link { background: none; border: 0; padding: 0; font: inherit; font-weigh
 /* Kolom CR dengan batang & garis target */
 .crm-result td, .crm-result th { vertical-align: middle; }
 .crm-result tfoot th, .crm-result tfoot td { background: var(--bg-surface); border-top: 1px solid var(--border-hover); font-weight: 700; }
+.crm-result tr.row-total th, .crm-result tr.row-total td { background: var(--bg-surface); border-top: 1px solid var(--border-hover); font-weight: 700; text-align: left; }
+.crm-result tr.row-total td.num { text-align: right; }
+.crm-result tr.row-selected td { background: var(--primary-light); }
+.target-table .input-text { width: 110px; text-align: right; padding: 0.4rem 0.6rem; }
+.target-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 0.75rem 1rem; margin-bottom: 1rem; border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--bg-card); font-size: 0.88rem; }
+.target-bar > span { display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+.target-bar .btn-primary-gradient { width: auto; padding: 0.55rem 1.1rem; }
 .cr-cell { display: flex; align-items: center; gap: 0.75rem; min-width: 190px; }
 .cr-cell strong { min-width: 3.2rem; text-align: right; font-variant-numeric: tabular-nums; }
 .cr-track { position: relative; flex: 1; height: 8px; border-radius: var(--radius-full); background: var(--bg-surface); }
@@ -366,3 +391,8 @@ button.link { background: none; border: 0; padding: 0; font: inherit; font-weigh
 .promo-fields .field { min-width: 0; }
 .promo-import { font-family: var(--font-mono); font-size: 0.75rem; resize: vertical; }
 @media (max-width: 640px) { .promo-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Follow-up retur per order */
+.fu-form { display: flex; flex-direction: column; gap: 0.3rem; min-width: 210px; }
+.fu-form .dropdown-select { width: 100%; }
+.fu-note { display: flex; gap: 0.3rem; }
+.fu-note .input-text { flex: 1; min-width: 0; padding: 0.3rem 0.5rem; font-size: 0.78rem; }

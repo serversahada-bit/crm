@@ -143,12 +143,15 @@ export async function loadMembers(id: number): Promise<CampaignMember[]> {
   return members;
 }
 
-/** Customer segmen kampanye pada data saat ini (sebelum kampanye dimulai). */
+/**
+ * Customer segmen kampanye pada data saat ini (sebelum kampanye dimulai). Customer yang baru beli produk lain
+ * (Customer.boughtRecently) tidak ikut: segmennya lama tidak beli hanya untuk produk ini.
+ */
 function snapshotMembers(ds: Dataset, segment: SegmentId, produk: string): CampaignMember[] {
   const view = ds.views.get(produk);
   if (!view) throw new Error(`View produk ${produk} belum dimuat`);
   return view.customers
-    .filter((c) => c.segment === segment)
+    .filter((c) => c.segment === segment && !c.boughtRecently)
     .map((c) => ({
       phone: c.phone,
       name: c.name,
@@ -242,8 +245,8 @@ export interface MemberResult extends CampaignMember {
   closingSpend: number;
   closingQty: number;
   /**
-   * Order pertama (produk apa pun) setelah terakhir beli di daftar tapi sebelum kampanye mulai. Customer ini sudah beli lagi
-   * sebelum di-treatment, jadi bukan target lagi (kecuali tetap closing selama kampanye).
+   * Order pertama setelah terakhir beli di daftar yang bukan closing: sebelum kampanye mulai, atau produk lain selama
+   * kampanye. Customer ini sudah beli lagi, jadi bukan target blast lagi (kecuali tetap closing selama kampanye).
    */
   boughtBefore: Order | null;
 }
@@ -251,7 +254,7 @@ export interface MemberResult extends CampaignMember {
 export interface CampaignProgress {
   members: MemberResult[];
   closing: number;
-  boughtBefore: number; // customer yang sudah beli sebelum kampanye mulai dan belum closing; tidak dihitung target
+  boughtBefore: number; // customer yang sudah beli lagi di luar closing (sebelum mulai / produk lain) dan belum closing; tidak dihitung target
   target: number; // customer yang dihitung target = daftar - boughtBefore
   cr: number; // 0-1, closing ÷ target
   needed: number; // jumlah closing untuk mencapai target
@@ -260,7 +263,7 @@ export interface CampaignProgress {
   viaCrm: number; // customer yang closing pertamanya lewat channel CRM
 }
 
-/** Sudah beli lagi sebelum kampanye mulai dan tidak closing selama kampanye: dikeluarkan dari daftar treatment. */
+/** Sudah beli lagi di luar closing (sebelum kampanye mulai / produk lain) dan tidak closing: dikeluarkan dari daftar treatment. */
 export function isBoughtBefore(m: MemberResult): boolean {
   return !!m.boughtBefore && !m.closingDate;
 }
@@ -271,10 +274,10 @@ export function isBoughtBefore(m: MemberResult): boolean {
  */
 export function campaignProgress(ds: Dataset, c: Campaign, members: CampaignMember[]): CampaignProgress {
   const codes = PRODUCT_FILTERS.find((p) => p.value === c.produk)?.codes ?? null;
+  const inCampaign = (o: Order) => o.date >= c.mulai && (!c.selesai || o.date <= c.selesai);
   const results: MemberResult[] = members.map((m) => {
-    const orders = (ds.ordersByPhone.get(m.phone) ?? []).filter(
-      (o) => o.date >= c.mulai && (!c.selesai || o.date <= c.selesai) && (!codes || codes.includes(o.product)),
-    );
+    const all = ds.ordersByPhone.get(m.phone) ?? [];
+    const orders = all.filter((o) => inCampaign(o) && (!codes || codes.includes(o.product)));
     const first = orders[0];
     return {
       ...m,
@@ -284,7 +287,8 @@ export function campaignProgress(ds: Dataset, c: Campaign, members: CampaignMemb
       closingCs: first?.cs ?? '',
       closingSpend: orders.reduce((s, o) => s + o.total, 0),
       closingQty: orders.reduce((s, o) => s + o.qty, 0),
-      boughtBefore: (ds.ordersByPhone.get(m.phone) ?? []).find((o) => o.date > m.lastDate && o.date < c.mulai) ?? null,
+      // Sebelum mulai (produk apa pun), atau produk lain selama kampanye. Order setelah kampanye selesai tidak dihitung.
+      boughtBefore: all.find((o) => o.date > m.lastDate && (o.date < c.mulai || (inCampaign(o) && !orders.includes(o)))) ?? null,
     };
   });
   const closed = results.filter((r) => r.closingDate);

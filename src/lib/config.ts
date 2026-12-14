@@ -13,6 +13,12 @@ export const NON_CUSTOMER_CS = ['afia', 'bagas', 'dani', 'dhani'];
 export const NON_CUSTOMER_CS_PREFIX = ['ff'];
 
 /**
+ * CS yang tidak ditampilkan di Progres CS Harian (bukan anggota tim, mis. hanya sesekali input order CRM).
+ * Ordernya tetap dihitung sebagai pembelian & omset di halaman lain. Dicocokkan dengan nama CS huruf kecil.
+ */
+export const PROGRES_HIDDEN_CS = ['intan', 'kiki', 'kiky'];
+
+/**
  * Order Jan-Nov 2023 tidak punya kolom produk sama sekali. Di awal 2024 ±99% order adalah Gamamilk,
  * jadi order tanpa info produk sebelum tanggal ini dianggap Gamamilk. Isi '' untuk mematikan.
  */
@@ -26,6 +32,13 @@ export const STATUS_RULES = {
   aktifMaxDays: 60, // <= 60 hari: Aktif
   pasifMaxDays: 180, // 61-180 hari: Pasif, > 180 hari: Churn
 };
+
+/**
+ * Customer yang order produk apa pun dalam N hari terakhir dianggap "baru beli". Segmen RFM per produk / per tahun hanya
+ * melihat order produk / tahun itu, jadi customer yang baru beli produk lain (atau beli lagi di tahun berikutnya) bisa
+ * masuk segmen lama-tidak-beli. Customer ini tidak ikut daftar / Excel segmen RFM dan daftar kampanye (agar tidak di-blast).
+ */
+export const RECENT_BUY_DAYS = 60;
 
 /** Skor Recency: order terakhir <= N hari yang lalu mendapat skor tsb. Di luar semuanya = 1. */
 export const RECENCY_SCORE: { maxDays: number; score: number }[] = [

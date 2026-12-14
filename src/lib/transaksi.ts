@@ -19,7 +19,7 @@ export interface TransaksiFilter {
 }
 
 export function buildWhere(ds: Dataset, f: TransaksiFilter): { whereSql: string; args: unknown[] } {
-  // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) bukan data CRM, jadi tidak ditampilkan.
+  // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) & data MP / TikTok bukan data CRM, jadi tidak ditampilkan.
   const where: string[] = ['time_stamp >= ?', `NOT ${MARKETPLACE_SQL}`];
   const args: unknown[] = [START_DATE];
   if (f.dari) {

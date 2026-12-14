@@ -1,6 +1,5 @@
-// Laporan harian otomatis dari data (tanpa input manual): Omset & Promo, Biaya CRM, Performa Blast.
+// Laporan harian otomatis dari data (tanpa input manual): Omset & Promo, Performa Blast.
 // Halaman dan export Excel memakai fungsi yang sama agar angkanya selalu sama.
-import { listCosts, CostRecord, COST_CATEGORIES } from './biayaLain';
 import { listRange as listBlasts } from './blasting';
 import { CrmOrder, DayTotals, emptyTotals, loadCrmOrders, monthDays, sumTotals, totalsBy } from './crmOrders';
 import type { Dataset } from './dataset';
@@ -46,6 +45,14 @@ export interface PromoDayRow {
   salesPromotion: number; // dari file Progres (pembanding)
 }
 
+/** Rekap satu item hadiah / free produk dari kolom hadiah. */
+export interface GiftRekap {
+  name: string;
+  product: boolean; // free produk (Gamamilk dll.), selain itu merchandise
+  orders: number;
+  qty: number; // pcs
+}
+
 export interface PromoReport {
   month: string;
   produk: string; // '' = semua produk
@@ -53,6 +60,23 @@ export interface PromoReport {
   total: DayTotals;
   totalSalesPromotion: number;
   perProduct: { code: string; t: DayTotals; salesPromotion: number }[];
+  gifts: GiftRekap[]; // urut pcs terbanyak
+}
+
+/** Jumlahkan hadiah per nama item (huruf besar/kecil dan spasi berlebih diabaikan). */
+function giftRekap(orders: CrmOrder[]): GiftRekap[] {
+  const map = new Map<string, GiftRekap>();
+  for (const o of orders) {
+    for (const g of o.gifts) {
+      const name = g.name.replace(/\s+/g, ' ').trim();
+      const key = name.toLowerCase();
+      let r = map.get(key);
+      if (!r) map.set(key, (r = { name, product: g.product, orders: 0, qty: 0 }));
+      r.orders++;
+      r.qty += g.qty;
+    }
+  }
+  return [...map.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
 }
 
 export async function promoReport(ds: Dataset, month: string, produk: string): Promise<PromoReport> {
@@ -60,7 +84,8 @@ export async function promoReport(ds: Dataset, month: string, produk: string): P
   const until = untilOf(month);
   const [orders, cos] = await Promise.all([loadCrmOrders(ds, from, until), loadCosDaily(month)]);
   const inScope = (o: CrmOrder) => !produk || reportProductOf(o.product) === produk;
-  const byDay = totalsBy(orders.filter(inScope), (o) => o.date);
+  const scoped = orders.filter(inScope);
+  const byDay = totalsBy(scoped, (o) => o.date);
   const spOf = (date: string, code: string) =>
     REPORT_PRODUCTS.filter((r) => !code || r.code === code).reduce((s, r) => s + (cos.get(`${date}|${r.codes[0]}`)?.salesPromotion ?? 0), 0);
   const days = monthDays(month, until).map((date) => ({ date, t: byDay.get(date) ?? emptyTotals(), salesPromotion: spOf(date, produk) }));
@@ -77,6 +102,7 @@ export async function promoReport(ds: Dataset, month: string, produk: string): P
       t: byProduct.get(r.code) ?? emptyTotals(),
       salesPromotion: dates.reduce((s, d) => s + spOf(d, r.code), 0),
     })).filter((r) => r.t.orders || r.salesPromotion),
+    gifts: giftRekap(scoped),
   };
 }
 
@@ -90,8 +116,12 @@ export function promoReportSheet(r: PromoReport): XlsxSheet {
       { header: 'Closing', width: 9, money: true },
       { header: 'Box', width: 9, money: true },
       { header: 'Omset', width: 14, money: true },
-      { header: 'Diskon Ongkir', width: 14, money: true },
-      { header: '% Diskon / Omset', width: 10 },
+      { header: 'Ongkir', width: 13, money: true },
+      { header: 'Biaya Penanganan COD', width: 13, money: true },
+      { header: 'Voucher Ongkir', width: 14, money: true },
+      { header: '% Ditanggung Voucher', width: 11 },
+      { header: '% Voucher / Omset', width: 10 },
+      { header: 'Cashback', width: 12, money: true },
       { header: 'Free Produk (pcs)', width: 10, money: true },
       { header: 'Hadiah (pcs)', width: 10, money: true },
       { header: 'Sales Promotion (Progres)', width: 16, money: true },
@@ -101,8 +131,12 @@ export function promoReportSheet(r: PromoReport): XlsxSheet {
       d.t.closing,
       d.t.qty,
       d.t.omset,
+      d.t.ongkir,
+      d.t.fee,
       d.t.diskon,
+      pctOf(d.t.diskon, d.t.ongkir + d.t.fee),
       pctOf(d.t.diskon, d.t.omset),
+      d.t.cashback || null,
       d.t.freeProduk,
       d.t.hadiah,
       d.salesPromotion || null,
@@ -110,78 +144,23 @@ export function promoReportSheet(r: PromoReport): XlsxSheet {
   };
 }
 
-// ---------- Biaya CRM Harian ----------
-
-export interface CostDayRow {
-  date: string;
-  auto: DayTotals; // diskon ongkir, free produk, hadiah dari data transaksi CRM
-  manual: Record<string, number>; // per kategori biaya lain
-  manualTotal: number;
-  total: number; // diskon ongkir + biaya lain (rupiah)
-}
-
-export interface CostReport {
-  month: string;
-  days: CostDayRow[];
-  records: CostRecord[];
-  auto: DayTotals;
-  manual: Record<string, number>;
-  manualTotal: number;
-  total: number;
-}
-
-export async function costReport(ds: Dataset, month: string): Promise<CostReport> {
-  const [from] = monthRange(month);
-  const until = untilOf(month);
-  const [orders, records] = await Promise.all([loadCrmOrders(ds, from, until), listCosts(month)]);
-  const byDay = totalsBy(orders, (o) => o.date);
-  const manualBy = new Map<string, Record<string, number>>();
-  for (const c of records) {
-    const m = manualBy.get(c.tanggal) ?? {};
-    m[c.kategori] = (m[c.kategori] ?? 0) + c.jumlah;
-    manualBy.set(c.tanggal, m);
-  }
-  // Biaya manual bisa dicatat untuk tanggal yang belum lewat (mis. langganan dibayar di muka): ikut ditampilkan.
-  const dates = [...new Set([...monthDays(month, until), ...records.map((c) => c.tanggal)])].sort().reverse();
-  const days = dates.map((date) => {
-    const manual = manualBy.get(date) ?? {};
-    const manualTotal = Object.values(manual).reduce((s, v) => s + v, 0);
-    const auto = byDay.get(date) ?? emptyTotals();
-    return { date, auto, manual, manualTotal, total: auto.diskon + manualTotal };
-  });
-  const manual: Record<string, number> = {};
-  for (const d of days) for (const [k, v] of Object.entries(d.manual)) manual[k] = (manual[k] ?? 0) + v;
-  const manualTotal = Object.values(manual).reduce((s, v) => s + v, 0);
-  const auto = sumTotals(days.map((d) => d.auto));
-  return { month, days, records, auto, manual, manualTotal, total: auto.diskon + manualTotal };
-}
-
-export function costReportSheets(r: CostReport): XlsxSheet[] {
-  return [
-    {
-      name: `Biaya CRM ${r.month}`,
-      columns: [
-        { header: 'Tanggal', width: 12 },
-        { header: 'Voucher / Diskon Ongkir', width: 14, money: true },
-        { header: 'Free Produk (pcs)', width: 10, money: true },
-        { header: 'Hadiah (pcs)', width: 10, money: true },
-        ...COST_CATEGORIES.map((c) => ({ header: c, width: 12, money: true })),
-        { header: 'Total Biaya (Rp)', width: 14, money: true },
-      ],
-      rows: r.days.map((d) => [d.date, d.auto.diskon, d.auto.freeProduk, d.auto.hadiah, ...COST_CATEGORIES.map((c) => d.manual[c] ?? null), d.total]),
-    },
-    {
-      name: 'Biaya Lain (manual)',
-      columns: [
-        { header: 'Tanggal', width: 12 },
-        { header: 'Kategori', width: 14 },
-        { header: 'Jumlah', width: 14, money: true },
-        { header: 'Keterangan', width: 36 },
-        { header: 'Dicatat Oleh', width: 14 },
-      ],
-      rows: r.records.map((c) => [c.tanggal, c.kategori, c.jumlah, c.keterangan, c.by]),
-    },
-  ];
+/** Sheet rekap hadiah per item (free produk & merchandise) untuk export Omset & Promo. */
+export function giftRekapSheet(r: PromoReport): XlsxSheet {
+  const total = (product: boolean) => r.gifts.filter((g) => g.product === product).reduce((s, g) => s + g.qty, 0);
+  return {
+    name: `Rekap Hadiah ${r.month}`,
+    columns: [
+      { header: 'Jenis', width: 14 },
+      { header: 'Item', width: 45 },
+      { header: 'Order', width: 9, money: true },
+      { header: 'Pcs', width: 9, money: true },
+    ],
+    rows: [
+      ...r.gifts.map((g) => [g.product ? 'Free produk' : 'Hadiah', g.name, g.orders, g.qty]),
+      ['Total free produk', '', null, total(true)],
+      ['Total hadiah', '', null, total(false)],
+    ],
+  };
 }
 
 // ---------- Performa Blast CRM ----------
@@ -191,7 +170,7 @@ export interface BlastDayRow {
   data: number; // data ter-blast (Jadwal Blasting)
   blasts: number; // kegiatan blast
   t: DayTotals; // closing / box / omset CRM
-  spend: number; // diskon ongkir + biaya lain manual (hanya untuk "semua produk")
+  spend: number; // voucher / diskon ongkir + cashback (biaya promo dari data transaksi)
 }
 
 export interface BlastReport {
@@ -211,18 +190,14 @@ const blastProductOf = (code: string) => (['GM', 'GMP', 'GMPLUS', 'SEREAL'].incl
 export async function blastReport(ds: Dataset, month: string, produk: string): Promise<BlastReport> {
   const [from] = monthRange(month);
   const until = untilOf(month);
-  const [orders, blasts, cost] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until), costReport(ds, month)]);
+  const [orders, blasts] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until)]);
   const scopedOrders = orders.filter((o) => !produk || reportProductOf(o.product) === produk);
   const scopedBlasts = blasts.filter((b) => !produk || blastProductOf(b.produk) === produk);
   const byDay = totalsBy(scopedOrders, (o) => o.date);
-  const costBy = new Map(cost.days.map((d) => [d.date, d]));
   const days = monthDays(month, until).map((date) => {
     const list = scopedBlasts.filter((b) => b.tanggal === date);
     const t = byDay.get(date) ?? emptyTotals();
-    const c = costBy.get(date);
-    // Biaya lain manual tidak per produk, jadi hanya dihitung saat melihat semua produk.
-    const spend = produk ? t.diskon : (c?.total ?? t.diskon);
-    return { date, data: list.reduce((s, b) => s + b.terblast, 0), blasts: list.length, t, spend };
+    return { date, data: list.reduce((s, b) => s + b.terblast, 0), blasts: list.length, t, spend: t.diskon + t.cashback };
   });
   const byProduct = totalsBy(orders, (o) => reportProductOf(o.product));
   return {

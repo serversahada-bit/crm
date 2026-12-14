@@ -2,14 +2,9 @@
 // Kolom: MATRIKS (poin penilaian), NORM (target), RESULT (hasil), ARGUMENT (penjelasan), KOREKSI (saran perbaikan).
 import { splitSheetLine } from './promoForm';
 
-export const DIVISI = [
-  { code: 'CSCRM', label: 'CS CRM' },
-  { code: 'MARKOM', label: 'Marketing Communication' },
-  { code: 'META', label: 'Akuisisi - Meta' },
-  { code: 'GOOGLE', label: 'Akuisisi - Google' },
-  { code: 'ECOMMERCE', label: 'E-Commerce' },
-  { code: 'TIKTOK', label: 'TikTok' },
-] as const;
+// Hanya divisi CS CRM (feedback 14: divisi lain dihapus). Tambah baris di sini bila nanti divisi lain perlu lagi;
+// tab & pilihan divisi otomatis muncul bila lebih dari satu.
+export const DIVISI = [{ code: 'CSCRM', label: 'CS CRM' }] as const;
 export type Divisi = (typeof DIVISI)[number]['code'];
 
 export interface MatriksRecord {

@@ -1,6 +1,7 @@
 // Order CRM (repeat order) per bulan langsung dari data_transaksi, lengkap dengan biaya promo per order:
-// diskon ongkir (kolom diskon = ongkir + fee COD yang ditanggung) dan hadiah / free produk (kolom hadiah, "1_Nama;").
-// Dipakai halaman otomatis: Omset & Promo Harian, Biaya CRM Harian, Performa Blast CRM.
+// diskon ongkir (kolom diskon = ongkir + fee COD yang ditanggung), cashback (keterangan "CASHBACK 10000") dan
+// hadiah / free produk (kolom hadiah, "1_Nama;").
+// Dipakai halaman otomatis: Omset & Promo Harian, Performa Blast CRM.
 import type { RowDataPacket } from 'mysql2';
 import { CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX } from './config';
 import type { Dataset } from './dataset';
@@ -23,7 +24,15 @@ export interface CrmOrder {
   ongkir: number; // ongkir order
   fee: number; // fee COD
   diskon: number; // potongan ongkir + fee yang ditanggung (voucher ongkir)
+  cashback: number; // cashback (dicatat di keterangan "CASHBACK 10000"; harga sudah dipotong, jadi omset sudah bersih)
   gifts: GiftItem[];
+}
+
+/** "...RO1.CASHBACK 10000" / "cashback 10.000" -> 10000; 0 bila tidak ada nominal. */
+export function parseCashback(note: string | null): number {
+  const m = String(note ?? '').match(/cash\s*back\D{0,5}([\d.,]+)/i);
+  const n = m ? Number(m[1].replace(/[.,]/g, '')) : 0;
+  return Number.isFinite(n) && n < 10_000_000 ? n : 0;
 }
 
 /** "1_Toples CRM 1000ml All Product Jakarta; 1_Gamamilk Plus Eco;" -> daftar hadiah. */
@@ -64,8 +73,9 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.rows;
 
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT time_stamp, contack, barang, barang_1, LEFT(isi_paket, 40) AS isi, LEFT(keterangan, 60) AS ket, tipe_pembayaran, adv, cs,
-            total_harga, jumlah, jumlah_1, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah
+    `SELECT time_stamp, contack, barang, barang_1, LEFT(isi_paket, 40) AS isi, LEFT(keterangan, 60) AS ket, tipe_pembayaran, adv, ro, cs,
+            total_harga, jumlah, jumlah_1, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah,
+            IF(keterangan LIKE '%cash%back%', SUBSTRING(keterangan, LOCATE('CASH', UPPER(keterangan)), 40), '') AS cashback_note
        FROM data_transaksi
       WHERE time_stamp >= ? AND time_stamp < DATE_ADD(?, INTERVAL 1 DAY) AND adv LIKE 'CRM%'`,
     [from, to],
@@ -73,7 +83,7 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
   const out: CrmOrder[] = [];
   for (const r of rows) {
     if (isCancelled(r.status) || (r.resi && ds.failedDeliveries.has(r.resi))) continue;
-    if (classifyChannel(r.ket, r.tipe_pembayaran, r.adv) !== CHANNEL_CRM) continue;
+    if (classifyChannel(r.ket, r.tipe_pembayaran, r.adv, r.ro) !== CHANNEL_CRM) continue;
     const cs = cleanText(r.cs) ? titleCase(cleanText(r.cs)) : '-';
     if (isNonCustomer(cs)) continue;
     out.push({
@@ -86,6 +96,7 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
       ongkir: num(r.ongkir),
       fee: num(r.fee),
       diskon: num(r.diskon),
+      cashback: parseCashback(r.cashback_note),
       gifts: parseGifts(r.hadiah),
     });
   }
@@ -102,12 +113,14 @@ export interface DayTotals {
   diskon: number;
   ongkir: number;
   fee: number;
+  cashback: number; // rupiah
+  cashbackOrders: number;
   freeProduk: number; // pcs
   hadiah: number; // pcs merchandise
 }
 
 export function emptyTotals(): DayTotals {
-  return { orders: 0, closing: 0, qty: 0, omset: 0, diskon: 0, ongkir: 0, fee: 0, freeProduk: 0, hadiah: 0 };
+  return { orders: 0, closing: 0, qty: 0, omset: 0, diskon: 0, ongkir: 0, fee: 0, cashback: 0, cashbackOrders: 0, freeProduk: 0, hadiah: 0 };
 }
 
 /** Jumlahkan order per kunci (mis. tanggal, atau tanggal|produk). Closing = no. HP unik per kunci. */
@@ -129,6 +142,8 @@ export function totalsBy(orders: CrmOrder[], keyOf: (o: CrmOrder) => string): Ma
     t.diskon += o.diskon;
     t.ongkir += o.ongkir;
     t.fee += o.fee;
+    t.cashback += o.cashback;
+    if (o.cashback) t.cashbackOrders++;
     for (const g of o.gifts) {
       if (g.product) t.freeProduk += g.qty;
       else t.hadiah += g.qty;

@@ -67,26 +67,52 @@ function MatchClosingForm({ campaignId }: { campaignId: number }) {
     <form action={action} className="auth-form">
       <input type="hidden" name="id" value={campaignId} />
       <p className="muted-small">
-        Copy kolom <strong>no. HP</strong> atau <strong>kode booking</strong> dari rekap closing tim (Google Sheet / Excel), lalu tempel di sini.
+        Copy dari rekap closing tim (Google Sheet / Excel), lalu tempel di sini: boleh satu kolom, beberapa kolom, atau baris lengkap.{' '}
+        <strong>No. HP</strong>, <strong>kode booking</strong>, dan <strong>resi</strong> diambil otomatis; nama, tanggal, dan qty diabaikan.
         Closing yang cocok ditandai <strong>valid</strong> dan pindah ke tab &quot;Closing valid&quot;.
       </p>
       <label className="field">
-        <span>No. HP / kode booking closing tim</span>
-        <textarea className="input-text" name="data" rows={8} placeholder={'081234567890\n6285712345678\n261102RJBDA01'} required />
+        <span>Rekap closing tim</span>
+        <textarea
+          className="input-text"
+          name="data"
+          rows={8}
+          placeholder={'081234567890\n0857 1234 5678\tBu Sri\t2 box\n261102RJBDA01\nIDV8000524920404'}
+          required
+        />
       </label>
       <FormMessage state={state} />
-      {state?.unmatched && state.unmatched.length > 0 && (
-        <div className="match-result">
-          <strong>Tidak ditemukan sebagai closing kampanye ini:</strong>
+      {state?.unmatched && state.unmatched.length > 0 && <UnmatchedList entries={state.unmatched} more={state.more ?? 0} />}
+      <SubmitButton pending="Mencocokkan...">Cocokkan</SubmitButton>
+    </form>
+  );
+}
+
+/** Isian tim yang tidak dihitung closing, dikelompokkan per alasan (alasan dengan isian terbanyak di atas). */
+function UnmatchedList({ entries, more }: { entries: { token: string; reason: string }[]; more: number }) {
+  const groups = new Map<string, string[]>();
+  for (const e of entries) {
+    const list = groups.get(e.reason);
+    if (list) list.push(e.token);
+    else groups.set(e.reason, [e.token]);
+  }
+  return (
+    <div className="match-result">
+      <strong>Tidak dihitung closing kampanye ini:</strong>
+      {[...groups].sort((a, b) => b[1].length - a[1].length).map(([reason, tokens]) => (
+        <div key={reason}>
+          <p className="muted-small">
+            {reason} ({tokens.length})
+          </p>
           <div>
-            {state.unmatched.map((t) => (
+            {tokens.map((t) => (
               <code key={t}>{t}</code>
             ))}
           </div>
         </div>
-      )}
-      <SubmitButton pending="Mencocokkan...">Cocokkan</SubmitButton>
-    </form>
+      ))}
+      {more > 0 && <p className="muted-small">… dan {more} isian lain.</p>}
+    </div>
   );
 }
 

@@ -15,12 +15,17 @@ export interface CustomerFilters {
   segmen: string;
   status: string;
   tahun: string;
+  /** Bulan "YYYY-MM"; dicocokkan dengan order pertama, ada order di bulan itu, atau order terakhir (lihat `dasar`). */
+  bulan: string;
+  dasar: string; // '' (= order pertama) | 'beli' | 'terakhir'
   tipe: string; // '' | 'ro' | 'sekali' | 'retur'
   sumber: string; // '' | CustomerSource
   cs: string;
   crm: string;
   kota: string;
   sort: string;
+  /** 'ikut' = customer yang baru beli (lihat Customer.boughtRecently) tetap ditampilkan di daftar segmen. */
+  baru: string;
 }
 
 export function readCustomerFilters(sp: SearchParams): CustomerFilters {
@@ -29,12 +34,15 @@ export function readCustomerFilters(sp: SearchParams): CustomerFilters {
     segmen: param(sp, 'segmen'),
     status: param(sp, 'status'),
     tahun: param(sp, 'tahun'),
+    bulan: /^\d{4}-\d{2}$/.test(param(sp, 'bulan')) ? param(sp, 'bulan') : '',
+    dasar: ['beli', 'terakhir'].includes(param(sp, 'dasar')) ? param(sp, 'dasar') : '',
     tipe: param(sp, 'tipe'),
     sumber: param(sp, 'sumber'),
     cs: param(sp, 'cs'),
     crm: param(sp, 'crm'),
     kota: param(sp, 'kota'),
     sort: param(sp, 'sort', 'terbaru'),
+    baru: param(sp, 'baru'),
   };
 }
 
@@ -46,11 +54,19 @@ export function filterCustomers(view: CustomerView, f: CustomerFilters): Custome
   const sort = SORTS.find((s) => s.value === f.sort) ?? SORTS[0];
   // Mengurutkan ±120 ribu customer cukup sekali per urutan; filter menjaga urutan tsb.
   const sorted = memo(view, `sort|${sort.value}`, () => [...view.customers].sort(sort.fn));
+  // Customer yang punya order (produk & periode view ini) di bulan f.bulan.
+  const buyers =
+    f.bulan && f.dasar === 'beli' ? memo(view, `beli|${f.bulan}`, () => new Set(view.orders.filter((o) => o.date.startsWith(f.bulan)).map((o) => o.phone))) : null;
   return sorted.filter((c) => {
     if (q && !(c.name.toLowerCase().includes(q) || (qPhone && c.phone.includes(qPhone)))) return false;
     if (f.segmen && c.segment !== f.segmen) return false;
+    // Daftar segmen dipakai untuk blast: customer yang baru beli produk lain / di tahun berikutnya tidak ikut.
+    if (f.segmen && c.boughtRecently && f.baru !== 'ikut') return false;
     if (f.status && c.status !== f.status) return false;
     if (f.tahun && !c.firstDate.startsWith(f.tahun)) return false;
+    if (f.bulan) {
+      if (buyers ? !buyers.has(c.phone) : !(f.dasar === 'terakhir' ? c.lastDate : c.firstDate).startsWith(f.bulan)) return false;
+    }
     if (f.tipe === 'ro' && c.orders < 2) return false;
     if (f.tipe === 'sekali' && c.orders !== 1) return false;
     if (f.tipe === 'retur' && c.returs === 0) return false;

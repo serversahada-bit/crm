@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
+import { connection } from 'next/server';
 import { Repeat, ShieldAlert, UserCheck, Users, Wallet } from 'lucide-react';
 import { getView, monthLabel } from '@/lib/dataset';
 import { listMonth } from '@/lib/jadwalPromo';
@@ -28,6 +29,7 @@ export default function DashboardPage({ searchParams }: { searchParams: Promise<
 
 async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
+  await connection(); // tanggal hari ini dihitung saat request, bukan saat prerender
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
   const [{ ds, view }, promos] = await Promise.all([getView(produk), listMonth(today.slice(0, 7))]);
@@ -155,7 +157,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
       <div className="note">
         <ShieldAlert size={16} />
         <span>
-          {formatNumber(ds.totals.marketplace)} order marketplace (Shopee, TikTok, Lazada, Tokopedia) tidak dimasukkan ke data CRM.{' '}
+          {formatNumber(ds.totals.marketplace)} order marketplace (Shopee, TikTok, Lazada, Tokopedia) dan data MP / TikTok yang di-follow up CS (adv CRM:MP, ro MP) tidak dimasukkan ke data CRM.{' '}
           {formatNumber(ds.totals.masked)} order ({formatPercent(maskedShare)}) tanpa no. HP yang valid tidak bisa dihitung sebagai
           customer. {formatNumber(ds.totals.cancelled)} order
           batal, {formatNumber(ds.totals.retur)} order retur / gagal kirim (data tracking), dan {formatNumber(ds.totals.nonCustomer)}{' '}

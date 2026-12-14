@@ -27,7 +27,7 @@ export function monthlyCustomers(view: CustomerView) {
 export function rfmSummary(view: CustomerView) {
   return memo(view, 'rfm', () => {
     const cs = view.customers;
-    const stats = new Map(SEGMENTS.map((s) => [s.id, { count: 0, spend: 0, recency: 0, orders: 0 }]));
+    const stats = new Map(SEGMENTS.map((s) => [s.id, { count: 0, spend: 0, recency: 0, orders: 0, recent: 0 }]));
     const grid = Array.from({ length: 5 }, () => new Array<number>(5).fill(0)); // grid[r-1][f-1]
     for (const c of cs) {
       const s = stats.get(c.segment)!;
@@ -35,6 +35,7 @@ export function rfmSummary(view: CustomerView) {
       s.spend += c.spend;
       s.recency += c.recency;
       s.orders += c.orders;
+      if (c.boughtRecently) s.recent++; // baru beli produk lain / tahun berikutnya: tidak ikut daftar & Excel segmen
       grid[c.r - 1][c.f - 1]++;
     }
     return {

@@ -4,7 +4,10 @@
 /** Pilihan "Kategori Chat" sesuai daftar di sheet. */
 export const CHAT_CATEGORIES = ['First Contact', 'Discussion', 'Negotiation'] as const;
 
-/** Pilihan produk sesuai daftar di sheet (termasuk customer yang beli lewat TikTok/marketplace). */
+/**
+ * Pilihan produk sesuai daftar di sheet. Customer TikTok / marketplace (dulu "Tiktok/MP GM", "MP_GMP", "MP_PB")
+ * bukan data CRM: pilihannya dihapus, dan data lama dengan kode itu tidak ditampilkan (lihat isResponProduct).
+ */
 export const RESPON_PRODUCTS = [
   { code: 'GM', label: 'GM' },
   { code: 'GMP', label: 'GMP' },
@@ -12,9 +15,6 @@ export const RESPON_PRODUCTS = [
   { code: 'PB', label: 'PB (Pheno Body)' },
   { code: 'GNAIT', label: "G'Nait" },
   { code: 'GYMOSSA', label: 'Gymossa' },
-  { code: 'MP_GM', label: 'Tiktok/MP GM' },
-  { code: 'MP_GMP', label: 'Tiktok/MP GMP' },
-  { code: 'MP_PB', label: 'Tiktok/MP PB' },
 ] as const;
 
 /** Saran isian "Rekomendasi Aksi" yang sering dipakai di sheet; boleh diketik bebas. */

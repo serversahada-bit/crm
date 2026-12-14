@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download, MessageCircle, Search } from 'lucide-react';
+import { RECENT_BUY_DAYS } from '@/lib/config';
 import { dataYears, getView } from '@/lib/dataset';
 import { crmOptions, csOptions, filterCustomers, readCustomerFilters, SORTS } from '@/lib/customerQuery';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
@@ -9,7 +10,7 @@ import { listTeam } from '@/lib/pembagian';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
 import { Empty, LoadingBlock, PageHeader, Pagination, ProductSelect, SegmentBadge, StatusBadge } from '@/components/ui';
-import { AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
 import { formatDate, formatDays, formatNumber, formatPhone, formatRupiah } from '@/utils/formatters';
 
 const PAGE_SIZE = 50;
@@ -37,6 +38,8 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
   const years = dataYears(ds);
   const team = (await listTeam()).map((m) => m.nama);
   const rows = filterCustomers(view, f);
+  // Daftar segmen tanpa customer yang baru beli produk lain / di tahun berikutnya (lihat RECENT_BUY_DAYS).
+  const hiddenRecent = f.segmen && f.baru !== 'ikut' ? filterCustomers(view, { ...f, baru: 'ikut' }).length - rows.length : 0;
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(intParam(sp, 'page', 1), totalPages);
   const pageRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -105,6 +108,18 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
           </AutoSubmitSelect>
         </label>
         <label className="field">
+          <span>Bulan</span>
+          <AutoSubmitInput type="month" name="bulan" defaultValue={f.bulan} />
+        </label>
+        <label className="field">
+          <span>Bulan berdasarkan</span>
+          <AutoSubmitSelect name="dasar" defaultValue={f.dasar}>
+            <option value="">Order pertama (customer baru)</option>
+            <option value="beli">Ada order di bulan itu</option>
+            <option value="terakhir">Order terakhir</option>
+          </AutoSubmitSelect>
+        </label>
+        <label className="field">
           <span>CS terakhir</span>
           <AutoSubmitSelect name="cs" defaultValue={f.cs}>
             <option value="">Semua CS</option>
@@ -164,6 +179,28 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
           <Download size={15} /> Export Excel
         </a>
       </div>
+
+      {hiddenRecent > 0 && (
+        <div className="note">
+          <span>
+            {formatNumber(hiddenRecent)} customer segmen ini tidak ditampilkan (juga tidak ikut Excel) karena sudah beli lagi dalam{' '}
+            {RECENT_BUY_DAYS} hari terakhir: produk lain{periode ? ` atau setelah tahun ${periode}` : ''}. Mereka tidak perlu di-blast.{' '}
+            <Link className="link" href={withParams('/customers', sp, { baru: 'ikut', page: null })}>
+              Tampilkan juga
+            </Link>
+          </span>
+        </div>
+      )}
+      {f.segmen && f.baru === 'ikut' && (
+        <div className="note">
+          <span>
+            Customer yang baru beli ({RECENT_BUY_DAYS} hari terakhir) ikut ditampilkan; cek kolom &quot;Order Terakhir (Semua Produk)&quot; sebelum blast.{' '}
+            <Link className="link" href={withParams('/customers', sp, { baru: null, page: null })}>
+              Sembunyikan lagi
+            </Link>
+          </span>
+        </div>
+      )}
 
       {pageRows.length === 0 ? (
         <Empty>Tidak ada customer yang cocok dengan filter.</Empty>

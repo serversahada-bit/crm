@@ -2,7 +2,7 @@ import { connection } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import { requireUser } from './auth';
 import { pool } from './db';
-import { ASSUME_GAMAMILK_BEFORE, CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX, START_DATE, STATUS_RULES } from './config';
+import { ASSUME_GAMAMILK_BEFORE, CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX, RECENT_BUY_DAYS, START_DATE, STATUS_RULES } from './config';
 import {
   classifyChannel,
   classifyProduct,
@@ -74,6 +74,13 @@ export interface Customer {
   crm: string; // CRM hasil pembagian, atau kolom crm di data_customer
   firstDate: string;
   lastDate: string;
+  /** Order terakhir dari semua produk & semua tahun (bisa lebih baru dari lastDate di view per produk / per tahun). */
+  lastAnyDate: string;
+  /**
+   * Sudah beli lagi (produk lain / tahun berikutnya) dalam RECENT_BUY_DAYS hari terakhir, setelah order terakhir di view ini.
+   * Tidak ikut daftar segmen RFM & kampanye supaya tidak di-blast.
+   */
+  boughtRecently: boolean;
   firstMonth: number;
   orders: number;
   ro: number; // jumlah repeat order = orders - 1
@@ -238,8 +245,8 @@ async function loadFromDb(): Promise<Dataset> {
   const failedRows: Dataset['failedRows'] = [];
 
   const handleRow = (row: RowDataPacket) => {
-    const channel = intern(classifyChannel(row.ket, row.tipe_pembayaran, row.adv));
-    // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) bukan data CRM: tidak dihitung sama sekali.
+    const channel = intern(classifyChannel(row.ket, row.tipe_pembayaran, row.adv, row.ro));
+    // Order marketplace (Shopee, TikTok, Lazada, Tokopedia) & data MP yang di-follow up CS bukan data CRM: tidak dihitung sama sekali.
     if (isMarketplace(channel)) {
       totals.marketplace++;
       return;
@@ -322,7 +329,7 @@ async function loadFromDb(): Promise<Dataset> {
     // Tanggal dipilih di JS, bukan dengan literal '0000-00-00' di SQL: MySQL 8 (mode NO_ZERO_DATE) menolak literal itu.
     `SELECT id, kode_booking, resi, time_stamp, tanggal_proses,
             contack, first_name, kota, provinsi, barang, barang_1, LEFT(isi_paket, 40) AS isi,
-            total_harga, jumlah, jumlah_1, cs, adv, LEFT(keterangan, 60) AS ket, tipe_pembayaran,
+            total_harga, jumlah, jumlah_1, cs, adv, ro, LEFT(keterangan, 60) AS ket, tipe_pembayaran,
             LEFT(status, 60) AS status
        FROM data_transaksi
       WHERE time_stamp >= ? OR tanggal_proses >= ?`,
@@ -475,6 +482,8 @@ function buildView(ds: Dataset, filter: string, year: number | null = null): Cus
     const days = [...new Set(list.map((o) => o.day))];
     const first = list[0];
     const last = list[list.length - 1];
+    const all = ds.ordersByPhone.get(phone);
+    const lastAny = all?.[all.length - 1] ?? last;
     const profile = ds.profiles.get(phone);
     const recency = refDay - last.day;
     const lifetime = last.day - first.day;
@@ -487,6 +496,8 @@ function buildView(ds: Dataset, filter: string, year: number | null = null): Cus
       crm: ds.assignments.get(phone)?.crm ?? profile?.crm ?? '',
       firstDate: first.date,
       lastDate: last.date,
+      lastAnyDate: lastAny.date,
+      boughtRecently: lastAny.day > last.day && ds.refDay - lastAny.day <= RECENT_BUY_DAYS,
       firstMonth: first.month,
       orders: days.length,
       ro: days.length - 1,

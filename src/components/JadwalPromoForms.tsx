@@ -213,7 +213,7 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
                       ) : (
                         <>
                           {formatNumber(r.jumlahBonus)}
-                          {r.sisaBonus !== null && <div className="muted-small">sisa {formatNumber(r.sisaBonus)}</div>}
+                          {r.sisaBonus !== null && <div className="muted-small" title="Sisa bonus dari bulan sebelumnya">sisa bln lalu {formatNumber(r.sisaBonus)}</div>}
                         </>
                       )}
                     </td>
@@ -374,7 +374,7 @@ function JadwalPromoForm({
           <input className="input-text num" name="jumlah_bonus" inputMode="numeric" defaultValue={num(record?.jumlahBonus ?? null)} placeholder="-" />
         </label>
         <label className="field">
-          <span>Sisa Bonus</span>
+          <span title="Sisa bonus dari bulan sebelumnya yang dibawa ke bulan ini">Sisa Bonus Bulan Lalu</span>
           <input className="input-text num" name="sisa_bonus" inputMode="numeric" defaultValue={num(record?.sisaBonus ?? null)} placeholder="-" />
         </label>
         <label className="field">
@@ -441,7 +441,7 @@ function UploadPromoForm({ month }: { month: string }) {
       </label>
       <ul className="muted-small upload-hints">
         <li>
-          <strong>Tanggal Mulai Blast</strong>: tanggal (mis. 05/12/2026), atau tulis &quot;All day&quot; untuk promo sebulan penuh.
+          <strong>Tanggal Mulai Blast</strong>: tanggal (mis. 05/12/2026 atau 5 Desember 2026), atau tulis &quot;All day&quot; untuk promo sebulan penuh.
         </li>
         <li>
           <strong>Produk</strong>: Gamamilk, Premium, Plus, Sereal, G&apos;Nait, Pheno Body. Beberapa produk dipisah koma, atau &quot;Semua&quot;.

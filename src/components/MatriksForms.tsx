@@ -48,7 +48,7 @@ export function MatriksManager({ month, records }: { month: string; records: Mat
             <button type="button" className="btn-ghost" onClick={() => setImportOpen(true)}>
               <Upload size={15} /> Impor
             </button>
-            <a className="btn-ghost" href={`/api/export/matriks?bulan=${month}`} title="Semua divisi, satu sheet per divisi">
+            <a className="btn-ghost" href={`/api/export/matriks?bulan=${month}`} title="Export matriks bulan ini">
               <Download size={15} /> Export
             </a>
             <button type="button" className="btn-primary-gradient" onClick={() => openEditor(null)}>
@@ -57,8 +57,9 @@ export function MatriksManager({ month, records }: { month: string; records: Mat
           </div>
         </div>
 
-        <div className="tabs matriks-tabs" role="tablist">
-          {DIVISI.map((d) => {
+        {DIVISI.length > 1 && (
+          <div className="tabs matriks-tabs" role="tablist">
+            {DIVISI.map((d) => {
             const count = records.filter((r) => r.divisi === d.code).length;
             return (
               <button
@@ -76,8 +77,9 @@ export function MatriksManager({ month, records }: { month: string; records: Mat
                 {count > 0 && <span className="muted-small"> ({count})</span>}
               </button>
             );
-          })}
-        </div>
+            })}
+          </div>
+        )}
 
         {flash && (
           <div className="promo-flash">
@@ -200,16 +202,20 @@ function MatriksForm({
       {record && <input type="hidden" name="id" value={record.id} />}
       <input type="hidden" name="bulan" value={record?.bulan ?? month} />
       <div className="form-row">
-        <label className="field">
-          <span>Divisi</span>
-          <select className="dropdown-select" name="divisi" defaultValue={record?.divisi ?? divisi}>
-            {DIVISI.map((d) => (
-              <option key={d.code} value={d.code}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {DIVISI.length > 1 ? (
+          <label className="field">
+            <span>Divisi</span>
+            <select className="dropdown-select" name="divisi" defaultValue={record?.divisi ?? divisi}>
+              {DIVISI.map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <input type="hidden" name="divisi" value={record?.divisi ?? divisi} />
+        )}
         <label className="field">
           <span>No urut (kosong = paling bawah)</span>
           <input className="input-text num" type="number" name="urutan" min={1} max={999} defaultValue={record?.urutan ?? ''} />
@@ -258,16 +264,20 @@ function ImportMatriksForm({ month, divisi }: { month: string; divisi: Divisi })
           <span>Bulan</span>
           <input className="input-text" type="month" name="bulan" defaultValue={month} required />
         </label>
-        <label className="field">
-          <span>Divisi</span>
-          <select className="dropdown-select" name="divisi" defaultValue={divisi}>
-            {DIVISI.map((d) => (
-              <option key={d.code} value={d.code}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {DIVISI.length > 1 ? (
+          <label className="field">
+            <span>Divisi</span>
+            <select className="dropdown-select" name="divisi" defaultValue={divisi}>
+              {DIVISI.map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <input type="hidden" name="divisi" value={divisi} />
+        )}
       </div>
       <label className="field">
         <span>File dari HC (.xlsx / .csv)</span>

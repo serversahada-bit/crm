@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { CheckCheck, ClipboardList, Hourglass, ListChecks } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
-import { EVERYONE, listChecks, listTasks, tasksFor } from '@/lib/checklist';
+import { findCheck, listChecks, listTasks, periodEnd, Periode, PERIODES, periodStart, tasksFor } from '@/lib/checklist';
 import { listTeam } from '@/lib/pembagian';
 import { listUsers } from '@/lib/users';
 import { ChecklistBoard, PersonSheet } from '@/components/ChecklistForms';
@@ -17,7 +17,7 @@ export default function AktivitasPage({ searchParams }: { searchParams: Promise<
     <>
       <PageHeader
         title="Daily Activity"
-        description="Lembar kerja harian tiap CS (tugas rutin tinggal dicentang), ditambah catatan aktivitas lain: statusnya, jam kerja, link hasil pekerjaan, dan feedback."
+        description="Lembar kerja tiap CS (tugas rutin harian, pekanan, dan bulanan tinggal dicentang), ditambah catatan aktivitas lain: statusnya, jam kerja, link hasil pekerjaan, dan feedback."
       />
       <Suspense fallback={<LoadingBlock label="Memuat daily activity..." />}>
         <Aktivitas searchParams={searchParams} />
@@ -35,6 +35,21 @@ function shiftDay(tanggal: string, days: number): string {
   const d = new Date(`${tanggal}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/** Keterangan periode yang memuat `tanggal`, mis. "8 Des 2026 - 14 Des 2026" untuk pekanan. */
+function periodLabels(tanggal: string): Record<Periode, string> {
+  const range = (p: Periode) => `${formatDate(periodStart(tanggal, p))} - ${formatDate(periodEnd(tanggal, p))}`;
+  return Object.fromEntries(
+    PERIODES.map((p) => [
+      p.value,
+      p.value === 'harian'
+        ? formatDate(tanggal)
+        : p.value === 'bulanan'
+          ? new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${tanggal}T00:00:00Z`))
+          : range(p.value),
+    ]),
+  ) as Record<Periode, string>;
 }
 
 async function Aktivitas({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -60,7 +75,7 @@ async function Aktivitas({ searchParams }: { searchParams: Promise<SearchParams>
         ...team.filter((m) => m.aktif).map((m) => m.nama),
         ...users.filter((u) => u.aktif && u.namaCs).map((u) => u.namaCs!),
         ...people.map((p) => p.nama),
-        ...tasks.filter((t) => t.nama !== EVERYONE).map((t) => t.nama),
+        ...tasks.flatMap((t) => t.untuk),
       ].map((n) => n.toUpperCase()),
     ),
   ].sort();
@@ -68,8 +83,8 @@ async function Aktivitas({ searchParams }: { searchParams: Promise<SearchParams>
     .map((nama) => ({
       nama,
       tasks: tasksFor(tasks, nama).map((t) => {
-        const check = checks.find((c) => c.taskId === t.id && c.nama === nama);
-        return { id: t.id, tugas: t.tugas, khusus: t.nama !== EVERYONE, at: check?.at ?? null, by: check?.by ?? '' };
+        const check = findCheck(checks, t, nama, tanggal);
+        return { id: t.id, tugas: t.tugas, periode: t.periode, khusus: t.untuk.length > 0, at: check?.at ?? null, by: check?.by ?? '' };
       }),
     }))
     .filter((s) => s.tasks.length > 0);
@@ -93,7 +108,7 @@ async function Aktivitas({ searchParams }: { searchParams: Promise<SearchParams>
         <Kpi label="Belum Selesai" value={formatNumber(pending)} hint="In-progress, Follow up & Hold" icon={Hourglass} tone="amber" />
       </div>
       <ChecklistBoard
-        key={tanggal}
+        key={`lembar-${tanggal}`}
         tanggal={tanggal}
         sheets={sheets}
         initial={sheets.some((s) => s.nama === myName) ? myName : (sheets[0]?.nama ?? '')}
@@ -101,8 +116,10 @@ async function Aktivitas({ searchParams }: { searchParams: Promise<SearchParams>
         myName={myName}
         tasks={tasks}
         names={names}
+        crmNames={team.filter((m) => m.aktif).map((m) => m.nama.toUpperCase())}
+        periodLabels={periodLabels(tanggal)}
       />
-      <AktivitasManager key={tanggal} tanggal={tanggal} prevDay={shiftDay(tanggal, -1)} nextDay={shiftDay(tanggal, 1)} records={records} people={people} />
+      <AktivitasManager key={`aktivitas-${tanggal}`} tanggal={tanggal} prevDay={shiftDay(tanggal, -1)} nextDay={shiftDay(tanggal, 1)} records={records} people={people} />
     </>
   );
 }

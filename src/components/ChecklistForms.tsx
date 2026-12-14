@@ -1,17 +1,26 @@
 'use client';
 
 import { useActionState, useOptimistic, useState, useTransition } from 'react';
-import { ListChecks, Settings2, Trash2 } from 'lucide-react';
-import { addTaskAction, removeTaskAction, toggleTaskAction } from '@/app/(crm)/aktivitas/actions';
-import type { DailyTask } from '@/lib/checklist';
-import { formatDate, formatNumber } from '@/utils/formatters';
+import { ListChecks, Pencil, Settings2, Trash2, Users } from 'lucide-react';
+import { removeTaskAction, saveTaskAction, toggleTaskAction } from '@/app/(crm)/aktivitas/actions';
+import type { DailyTask, Periode } from '@/lib/checklist';
+import type { FormState } from '@/lib/userForm';
+import { formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+
+// Sama dengan PERIODES di lib/checklist.ts (file itu memakai database, jadi tidak diimpor ke komponen klien).
+const PERIODES: { value: Periode; label: string; hint: string }[] = [
+  { value: 'harian', label: 'Harian', hint: 'dicentang setiap hari' },
+  { value: 'pekanan', label: 'Pekanan', hint: 'cukup sekali dalam seminggu (Senin-Minggu)' },
+  { value: 'bulanan', label: 'Bulanan', hint: 'cukup sekali dalam sebulan' },
+];
 
 export interface SheetTask {
   id: number;
   tugas: string;
-  khusus: boolean; // tugas khusus orang ini (bukan tugas semua orang)
+  periode: Periode;
+  khusus: boolean; // tugas untuk orang tertentu (bukan semua orang)
   at: string | null; // waktu dicentang, null = belum
   by: string;
 }
@@ -22,9 +31,12 @@ export interface PersonSheet {
 }
 
 const jam = (at: string) => at.slice(11, 16).replace(':', '.');
+/** "2026-12-08 09:15:00" -> "8/12 09.15" (tugas pekanan / bulanan dicentang di hari lain). */
+const tanggalJam = (at: string) => `${Number(at.slice(8, 10))}/${Number(at.slice(5, 7))} ${jam(at)}`;
+const untukLabel = (t: DailyTask) => (t.untuk.length ? t.untuk.join(', ') : 'Semua orang');
 
 /**
- * Lembar kerja harian: kiri daftar orang + progres, kanan daftar tugas orang terpilih yang tinggal dicentang.
+ * Lembar kerja: kiri daftar orang + progres, kanan tugas harian / pekanan / bulanan orang terpilih yang tinggal dicentang.
  * CS hanya bisa mencentang lembarnya sendiri; admin bisa semua dan mengatur tugas rutin.
  */
 export function ChecklistBoard({
@@ -35,6 +47,8 @@ export function ChecklistBoard({
   myName,
   tasks,
   names,
+  crmNames,
+  periodLabels,
 }: {
   tanggal: string;
   sheets: PersonSheet[];
@@ -43,6 +57,8 @@ export function ChecklistBoard({
   myName: string;
   tasks: DailyTask[];
   names: string[];
+  crmNames: string[];
+  periodLabels: Record<Periode, string>;
 }) {
   const [selected, setSelected] = useState(initial);
   const [manageOpen, setManageOpen] = useState(false);
@@ -53,8 +69,11 @@ export function ChecklistBoard({
     <section className="card checklist-card">
       <div className="card-head">
         <div>
-          <h3>Lembar Kerja Harian · {formatDate(tanggal)}</h3>
-          <p>Tugas rutin tiap orang, tinggal dicentang kalau sudah dikerjakan. Jam centang tercatat otomatis.</p>
+          <h3>Lembar Kerja · {periodLabels.harian}</h3>
+          <p>
+            Tugas rutin tiap orang, tinggal dicentang kalau sudah dikerjakan. Tugas pekanan cukup sekali seminggu, tugas bulanan sekali
+            sebulan. Jam centang tercatat otomatis.
+          </p>
         </div>
         {isAdmin && (
           <button type="button" className="btn-ghost" onClick={() => setManageOpen(true)}>
@@ -67,10 +86,10 @@ export function ChecklistBoard({
         <div className="empty">
           {isAdmin ? (
             <>
-              Belum ada tugas rutin. Klik <strong>Atur tugas rutin</strong> untuk membuat daftar tugas harian tim.
+              Belum ada tugas rutin. Klik <strong>Atur tugas rutin</strong> untuk membuat daftar tugas tim.
             </>
           ) : (
-            'Belum ada tugas rutin untuk Anda. Minta SPV / admin mengisi daftar tugas harian.'
+            'Belum ada tugas rutin untuk Anda. Minta SPV / admin mengisi daftar tugas.'
           )}
         </div>
       ) : (
@@ -97,20 +116,36 @@ export function ChecklistBoard({
               );
             })}
           </ul>
-          <PersonChecklist key={`${sheet.nama}|${tanggal}`} tanggal={tanggal} sheet={sheet} editable={canEdit(sheet.nama)} />
+          <PersonChecklist
+            key={`${sheet.nama}|${tanggal}`}
+            tanggal={tanggal}
+            sheet={sheet}
+            editable={canEdit(sheet.nama)}
+            periodLabels={periodLabels}
+          />
         </div>
       )}
 
       {isAdmin && (
-        <Modal open={manageOpen} onClose={() => setManageOpen(false)} title="Atur Tugas Rutin Harian">
-          <TaskManager tasks={tasks} names={names} />
+        <Modal open={manageOpen} onClose={() => setManageOpen(false)} title="Atur Tugas Rutin">
+          <TaskManager tasks={tasks} names={names} crmNames={crmNames} />
         </Modal>
       )}
     </section>
   );
 }
 
-function PersonChecklist({ tanggal, sheet, editable }: { tanggal: string; sheet: PersonSheet; editable: boolean }) {
+function PersonChecklist({
+  tanggal,
+  sheet,
+  editable,
+  periodLabels,
+}: {
+  tanggal: string;
+  sheet: PersonSheet;
+  editable: boolean;
+  periodLabels: Record<Periode, string>;
+}) {
   const [, startTransition] = useTransition();
   // Centang langsung terlihat; server menyimpan di belakang lalu halaman diperbarui.
   const [tasks, setOptimistic] = useOptimistic(sheet.tasks, (list: SheetTask[], change: { id: number; done: boolean }) =>
@@ -139,81 +174,200 @@ function PersonChecklist({ tanggal, sheet, editable }: { tanggal: string; sheet:
         </span>
       </div>
       {!editable && <p className="muted-small">Hanya {sheet.nama} atau admin yang bisa mencentang lembar ini.</p>}
-      <ul className="checklist-items">
-        {tasks.map((t) => (
-          <li key={t.id} className={t.at ? 'done' : undefined}>
-            <label>
-              <input type="checkbox" checked={!!t.at} disabled={!editable} onChange={() => toggle(t)} />
-              <span className="checklist-text">
-                {t.tugas}
-                {t.khusus && <span className="pill tone-info">khusus</span>}
+      {PERIODES.map((p) => {
+        const group = tasks.filter((t) => t.periode === p.value);
+        if (!group.length) return null;
+        return (
+          <div key={p.value} className="checklist-group">
+            <h4>
+              {p.label} <span>· {periodLabels[p.value]}</span>
+              <span className="checklist-count">
+                {group.filter((t) => t.at).length}/{group.length}
               </span>
-              {t.at && (
-                <span className="checklist-time">
-                  ✓ {jam(t.at)}
-                  {t.by && ` · ${t.by}`}
-                </span>
-              )}
-            </label>
-          </li>
-        ))}
-      </ul>
+            </h4>
+            <ul className="checklist-items">
+              {group.map((t) => (
+                <li key={t.id} className={t.at ? 'done' : undefined}>
+                  <label>
+                    <input type="checkbox" checked={!!t.at} disabled={!editable} onChange={() => toggle(t)} />
+                    <span className="checklist-text">
+                      {t.tugas}
+                      {t.khusus && <span className="pill tone-info">khusus</span>}
+                    </span>
+                    {t.at && (
+                      <span className="checklist-time">
+                        ✓ {p.value === 'harian' ? jam(t.at) : tanggalJam(t.at)}
+                        {t.by && ` · ${t.by}`}
+                      </span>
+                    )}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function TaskManager({ tasks, names }: { tasks: DailyTask[]; names: string[] }) {
-  const [state, action] = useActionState(addTaskAction, undefined);
-  const groups = [...new Set(tasks.map((t) => t.nama))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
+function TaskManager({ tasks, names, crmNames }: { tasks: DailyTask[]; names: string[]; crmNames: string[] }) {
+  const [editing, setEditing] = useState<DailyTask | null>(null);
+  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
+    const res = await saveTaskAction(prev, fd);
+    if (res?.ok) setEditing(null);
+    return res;
+  }, undefined);
+
   return (
     <div className="task-manager">
-      <form action={action} className="auth-form" key={state?.ok}>
-        <div className="form-row">
-          <label className="field">
-            <span>Untuk</span>
-            <input className="input-text" name="nama" list="task-names" placeholder="Kosongkan = semua orang" />
-            <datalist id="task-names">
-              {names.map((n) => (
-                <option key={n} value={n} />
-              ))}
-            </datalist>
-          </label>
-          <label className="field">
-            <span>Tugas</span>
-            <input className="input-text" name="tugas" placeholder="mis. Blast RO 1 sesuai jadwal" required />
-          </label>
-        </div>
-        <FormMessage state={state} />
-        <SubmitButton pending="Menyimpan...">Tambah tugas</SubmitButton>
-      </form>
+      <TaskForm
+        key={`${editing?.id ?? 'baru'}|${state?.ok ?? ''}`}
+        task={editing}
+        names={names}
+        crmNames={crmNames}
+        action={action}
+        onCancel={() => setEditing(null)}
+      />
+      <FormMessage state={state} />
 
-      {groups.length === 0 ? (
+      {tasks.length === 0 ? (
         <p className="muted-small">Belum ada tugas rutin.</p>
       ) : (
-        groups.map((g) => (
-          <div key={g || 'semua'} className="task-group">
-            <h4>
-              <ListChecks size={14} /> {g || 'Semua orang'}
-            </h4>
-            <ul>
-              {tasks
-                .filter((t) => t.nama === g)
-                .map((t) => (
-                  <li key={t.id}>
-                    <span>{t.tugas}</span>
-                    <form action={removeTaskAction}>
-                      <input type="hidden" name="id" value={t.id} />
-                      <button type="submit" className="icon-link" title="Hapus tugas" aria-label={`Hapus tugas ${t.tugas}`}>
-                        <Trash2 size={14} />
+        PERIODES.map((p) => {
+          const group = tasks.filter((t) => t.periode === p.value);
+          if (!group.length) return null;
+          return (
+            <div key={p.value} className="task-group">
+              <h4>
+                <ListChecks size={14} /> {p.label} <span className="muted-small">· {p.hint}</span>
+              </h4>
+              <ul>
+                {group.map((t) => (
+                  <li key={t.id} className={editing?.id === t.id ? 'editing' : undefined}>
+                    <span>
+                      {t.tugas}
+                      <span className="task-who">
+                        <Users size={12} /> {untukLabel(t)}
+                      </span>
+                    </span>
+                    <span className="task-actions">
+                      <button type="button" className="icon-link" title="Ubah tugas" aria-label={`Ubah tugas ${t.tugas}`} onClick={() => setEditing(t)}>
+                        <Pencil size={14} />
                       </button>
-                    </form>
+                      <form action={removeTaskAction}>
+                        <input type="hidden" name="id" value={t.id} />
+                        <button type="submit" className="icon-link" title="Hapus tugas" aria-label={`Hapus tugas ${t.tugas}`}>
+                          <Trash2 size={14} />
+                        </button>
+                      </form>
+                    </span>
                   </li>
                 ))}
-            </ul>
-          </div>
-        ))
+              </ul>
+            </div>
+          );
+        })
       )}
       <p className="muted-small">Tugas yang dihapus tidak muncul lagi di lembar kerja. Catatan centangnya tetap tersimpan di database.</p>
     </div>
+  );
+}
+
+/** Form tambah / ubah tugas: untuk semua orang atau beberapa orang yang dicentang, periode harian / pekanan / bulanan. */
+function TaskForm({
+  task,
+  names,
+  crmNames,
+  action,
+  onCancel,
+}: {
+  task: DailyTask | null;
+  names: string[];
+  crmNames: string[];
+  action: (fd: FormData) => void;
+  onCancel: () => void;
+}) {
+  const [mode, setMode] = useState<'semua' | 'pilih'>(task?.untuk.length ? 'pilih' : 'semua');
+  const [picked, setPicked] = useState<Set<string>>(new Set(task?.untuk ?? []));
+  const options = [...new Set([...names, ...(task?.untuk ?? [])])].sort();
+  const toggle = (n: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+
+  return (
+    <form action={action} className="auth-form task-form">
+      {task && <input type="hidden" name="id" value={task.id} />}
+      <input type="hidden" name="mode" value={mode} />
+      {task && (
+        <div className="task-form-title">
+          <strong>Ubah tugas</strong>
+          <button type="button" className="link" onClick={onCancel}>
+            Batal, tambah tugas baru
+          </button>
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field">
+          <span>Tugas</span>
+          <input className="input-text" name="tugas" defaultValue={task?.tugas ?? ''} placeholder="mis. Blast RO 1 sesuai jadwal" required maxLength={300} />
+        </label>
+        <label className="field">
+          <span>Periode</span>
+          <select className="input-text" name="periode" defaultValue={task?.periode ?? 'harian'}>
+            {PERIODES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label} ({p.hint})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <fieldset className="task-untuk">
+        <legend>Untuk</legend>
+        <div className="radio-row">
+          <label>
+            <input type="radio" checked={mode === 'semua'} onChange={() => setMode('semua')} /> Semua orang
+          </label>
+          <label>
+            <input type="radio" checked={mode === 'pilih'} onChange={() => setMode('pilih')} /> Orang tertentu
+          </label>
+        </div>
+        {mode === 'pilih' && (
+          <>
+            <div className="task-names">
+              {options.map((n) => (
+                <label key={n} className={picked.has(n) ? 'on' : undefined}>
+                  <input type="checkbox" name="untuk" value={n} checked={picked.has(n)} onChange={() => toggle(n)} /> {n}
+                </label>
+              ))}
+            </div>
+            <div className="task-names-tools">
+              {crmNames.length > 0 && (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setPicked((prev) => new Set([...prev, ...crmNames]))}>
+                  <Users size={13} /> Pilih Tim CRM ({crmNames.length})
+                </button>
+              )}
+              {picked.size > 0 && (
+                <button type="button" className="link" onClick={() => setPicked(new Set())}>
+                  Kosongkan pilihan
+                </button>
+              )}
+            </div>
+            <label className="field">
+              <span>Nama lain yang belum ada di daftar</span>
+              <input className="input-text" name="untuk_lain" placeholder="mis. MIDA, RINA (pisahkan dengan koma)" />
+            </label>
+          </>
+        )}
+      </fieldset>
+
+      <SubmitButton pending="Menyimpan...">{task ? 'Simpan perubahan' : 'Tambah tugas'}</SubmitButton>
+    </form>
   );
 }

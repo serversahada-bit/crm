@@ -1,13 +1,19 @@
 import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
-import { MessageCircle, PackageX, UserX, Wallet } from 'lucide-react';
+import { MessageCircle, PackageX, RefreshCw, Trash2, UserX, Wallet } from 'lucide-react';
+import { getCurrentUser } from '@/lib/auth';
 import { dataYears, getView, memo, monthLabel, ReturOrder } from '@/lib/dataset';
 import { CHANNEL_CRM, CHANNEL_CSO, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
+import { listFu } from '@/lib/returFu';
+import { FU_STATUSES, fuInfo, FuRecord } from '@/lib/returFuForm';
+import { listSources, ReturSource } from '@/lib/returSheet';
+import { AddReturSourceButton } from '@/components/ReturForms';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Empty, HBars, Kpi, LoadingBlock, PageHeader, Pagination, ProductSelect } from '@/components/ui';
 import { formatCompactRupiah, formatDate, formatNumber, formatPercent, formatPhone, formatRupiah } from '@/utils/formatters';
+import { deleteSourceAction, saveFuAction, syncNowAction } from './actions';
 
 const PAGE_SIZE = 50;
 
@@ -16,7 +22,7 @@ export default function ReturPage({ searchParams }: { searchParams: Promise<Sear
     <>
       <PageHeader
         title="Customer Retur"
-        description="Order yang paketnya retur atau gagal kirim menurut data tracking ekspedisi. Order ini tidak dihitung sebagai pembelian, sehingga tidak menambah jumlah customer baru, total customer, maupun omzet."
+        description="Order yang paketnya retur atau gagal kirim menurut data tracking ekspedisi dan sheet retur admin / FF. Order ini tidak dihitung sebagai pembelian, sehingga tidak menambah jumlah customer baru, total customer, maupun omzet. CS mencatat hasil follow-up langsung di daftar bawah."
       />
       <Suspense fallback={<LoadingBlock />}>
         <Retur searchParams={searchParams} />
@@ -61,7 +67,9 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const sumber = param(sp, 'sumber', 'semua');
   const status = param(sp, 'status');
   const cs = param(sp, 'cs');
-  const { ds, view } = await getView(produk);
+  const fu = param(sp, 'fu'); // '' | 'belum' | FuStatus
+  const [{ ds, view }, fuMap, sources, user] = await Promise.all([getView(produk), listFu(), listSources(), getCurrentUser()]);
+  const isAdmin = user?.role === 'admin';
 
   const codes = PRODUCT_FILTERS.find((p) => p.value === produk)?.codes;
   // Customer yang punya minimal 1 order sukses (semua produk); sisanya tidak dihitung sebagai customer.
@@ -75,9 +83,12 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const rows = base
     .filter(
       (r) =>
-        (!cs || r.cs === cs) && (!status || (status === 'bukan' ? !isCustomer(r.phone) : isCustomer(r.phone))),
+        (!cs || r.cs === cs) &&
+        (!status || (status === 'bukan' ? !isCustomer(r.phone) : isCustomer(r.phone))) &&
+        (!fu || (fu === 'belum' ? !fuMap.has(r.id) : fuMap.get(r.id)?.status === fu)),
     )
     .reverse();
+  const belumFu = rows.filter((r) => !fuMap.has(r.id)).length;
 
   const phones = new Set(base.map((r) => r.phone));
   const notCustomer = [...phones].filter((p) => !isCustomer(p)).length;
@@ -163,6 +174,18 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
               ))}
           </AutoSubmitSelect>
         </label>
+        <label className="field">
+          <span>Follow-up</span>
+          <AutoSubmitSelect name="fu" defaultValue={fu}>
+            <option value="">Semua</option>
+            <option value="belum">Belum di-FU</option>
+            {FU_STATUSES.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </AutoSubmitSelect>
+        </label>
       </Form>
 
       <div className="stats-grid">
@@ -190,9 +213,11 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
         </span>
       </div>
 
+      <ReturSources sources={sources} isAdmin={isAdmin} />
+
       <Card
         title="Rasio Retur per Bulan"
-        description="Order retur ÷ semua order (terkirim + retur) per divisi. Hijau < 2,5%, kuning < 5%, merah ≥ 5%. Bulan terakhir bisa masih 0% karena data tracking ekspedisi belum masuk."
+        description="Order retur ÷ semua order (terkirim + retur) per divisi. Hijau < 2,5%, kuning < 5%, merah ≥ 5%. Bulan yang sheet retur FF-nya belum ditambahkan bisa masih 0%."
       >
           <div className="table-wrapper">
             <table className="data-table compact crm-result">
@@ -280,7 +305,10 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
       <div className="table-card">
         <div className="table-toolbar">
           <span>
-            <strong>{formatNumber(rows.length)}</strong> order retur / gagal kirim, terbaru di atas
+            <strong>{formatNumber(rows.length)}</strong> order retur / gagal kirim, terbaru di atas ·{' '}
+            <Link className="link" href={withParams('/retur', sp, { fu: 'belum', page: null })}>
+              {formatNumber(belumFu)} belum di-FU
+            </Link>
           </span>
         </div>
         {pageRows.length === 0 ? (
@@ -297,6 +325,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
                   <th>CS</th>
                   <th>Keterangan</th>
                   <th>Status customer</th>
+                  <th>Follow-up CS</th>
                 </tr>
               </thead>
               <tbody>
@@ -332,6 +361,9 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
                           {customer ? 'Sudah jadi customer' : 'Tidak dihitung'}
                         </span>
                       </td>
+                      <td>
+                        <FuCell r={r} record={fuMap.get(r.id)} />
+                      </td>
                     </tr>
                   );
                 })}
@@ -342,5 +374,112 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
         <Pagination page={page} totalPages={totalPages} href={(p) => withParams('/retur', sp, { page: p })} />
       </div>
     </>
+  );
+}
+
+/** Sheet retur admin / FF yang dibaca CRM: status sinkron terakhir; admin bisa menambah, menghapus, dan sinkron ulang. */
+function ReturSources({ sources, isAdmin }: { sources: ReturSource[]; isAdmin: boolean }) {
+  return (
+    <Card
+      title="Sumber Data Retur (Sheet Admin / FF)"
+      description="Resi di sheet ini dihitung retur dan dibaca ulang otomatis setiap data dimuat ulang (±10 menit), jadi update dari admin langsung ikut masuk. Data tracking ekspedisi tetap dipakai untuk bulan-bulan sebelumnya."
+    >
+      {isAdmin && (
+        <div className="toolbar-actions" style={{ marginBottom: '0.75rem' }}>
+          <AddReturSourceButton />
+          {sources.length > 0 && (
+            <form action={syncNowAction}>
+              <button type="submit" className="btn-ghost">
+                <RefreshCw size={15} /> Baca ulang semua sheet
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+      {sources.length === 0 ? (
+        <p className="muted-small">
+          Belum ada sheet retur yang ditambahkan.{' '}
+          {isAdmin ? 'Klik "Tambah link sheet retur" dan tempel link sheet retur bulanan dari admin / FF.' : 'Minta admin menambahkan link sheet retur bulanan dari admin / FF.'}
+        </p>
+      ) : (
+        <div className="table-wrapper">
+          <table className="data-table compact">
+            <thead>
+              <tr>
+                <th>Sheet</th>
+                <th className="num">Resi retur</th>
+                <th>Sinkron terakhir</th>
+                <th>Status</th>
+                {isAdmin && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {sources.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <a className="link strong" href={s.url} target="_blank" rel="noreferrer">
+                      {s.label}
+                    </a>
+                    <div className="muted-small">ditambahkan {s.by || '-'}</div>
+                  </td>
+                  <td className="num">{formatNumber(s.resiCount)}</td>
+                  <td className="nowrap">{s.syncedAt ? `${formatDate(s.syncedAt.slice(0, 10))} ${s.syncedAt.slice(11, 16)}` : '-'}</td>
+                  <td>
+                    {s.error ? (
+                      <>
+                        <span className="pill tone-danger">Gagal dibaca</span>
+                        <div className="muted-small">{s.error}</div>
+                      </>
+                    ) : (
+                      <span className="pill tone-success">OK</span>
+                    )}
+                  </td>
+                  {isAdmin && (
+                    <td>
+                      <form action={deleteSourceAction}>
+                        <input type="hidden" name="id" value={s.id} />
+                        <button type="submit" className="link muted-link" title="Hapus sumber ini (resi retur dari sheet ini ikut dihapus)">
+                          <Trash2 size={14} />
+                        </button>
+                      </form>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Status & catatan follow-up satu order retur. Status langsung tersimpan saat dipilih; catatan disimpan dengan Enter / Simpan. */
+function FuCell({ r, record }: { r: ReturOrder; record: FuRecord | undefined }) {
+  return (
+    <form action={saveFuAction} className="fu-form">
+      <input type="hidden" name="kode" value={r.id} />
+      <input type="hidden" name="hp" value={r.phone} />
+      <AutoSubmitSelect name="status" defaultValue={record?.status ?? ''} aria-label="Status follow-up">
+        <option value="">Belum di-FU</option>
+        {FU_STATUSES.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </AutoSubmitSelect>
+      <div className="fu-note">
+        <input className="input-text" name="catatan" defaultValue={record?.catatan ?? ''} placeholder="Catatan (Enter untuk simpan)" maxLength={300} />
+        <button type="submit" className="btn-ghost btn-sm">
+          Simpan
+        </button>
+      </div>
+      {record && (
+        <div className="muted-small">
+          <span className={`pill tone-${fuInfo(record.status).tone}`}>{fuInfo(record.status).label}</span> {record.by} ·{' '}
+          {formatDate(record.at.slice(0, 10))}
+        </div>
+      )}
+    </form>
   );
 }

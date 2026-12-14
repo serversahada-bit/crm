@@ -4,6 +4,17 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { DISTRIBUTION_START, DISTRIBUTION_WAIT_DAYS } from './config';
 import type { Customer, Dataset } from './dataset';
 import { ensureColumns, nowWib, pool } from './db';
+import {
+  isRouteProduct,
+  isWilayah,
+  matchesRule,
+  matchesWilayah,
+  MemberRule,
+  RouteProduct,
+  routeProductOf,
+  Wilayah,
+  wilayahOf,
+} from './pembagianRules';
 
 export const ASSIGNMENT_TABLE = 'crm_pembagian';
 export const TEAM_TABLE = 'crm_tim';
@@ -22,7 +33,7 @@ export interface Assignment {
   at: string; // waktu dibagikan
 }
 
-export interface TeamMember {
+export interface TeamMember extends MemberRule {
   nama: string;
   aktif: boolean;
   porsi: number; // bobot jatah harian (1 = normal, 2 = dua kali lipat, 0 = tidak menerima)
@@ -40,11 +51,11 @@ export function isAvailable(m: TeamMember, date: string): boolean {
 /** Status paket diterima di tabel tracking. */
 const DELIVERED = ['Selesai', 'Completed', 'DELIVERED', 'Sampai Tujuan'];
 
-const tablesReady = globalThis as unknown as { crmPembagianTablesV2?: Promise<void> };
+const tablesReady = globalThis as unknown as { crmPembagianTablesV3?: Promise<void> };
 
 /** Tabel tim & pembagian di database dataslu, dibuat otomatis jika belum ada. */
 function ensureTables(): Promise<void> {
-  tablesReady.crmPembagianTablesV2 ??= Promise.all([
+  tablesReady.crmPembagianTablesV3 ??= Promise.all([
     pool.query(
       `CREATE TABLE IF NOT EXISTS ${TEAM_TABLE} (
          id INT AUTO_INCREMENT PRIMARY KEY,
@@ -83,14 +94,17 @@ function ensureTables(): Promise<void> {
         libur_mulai: 'DATE NULL',
         libur_sampai: "DATE NULL COMMENT 'cuti / sakit sampai tanggal ini'",
         catatan: "VARCHAR(150) NOT NULL DEFAULT ''",
+        // Aturan pembagian per anggota (pembagianRules.ts).
+        wilayah: "VARCHAR(10) NOT NULL DEFAULT 'semua' COMMENT 'semua / ID / HK'",
+        produk: "VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'kategori produk dipisah koma, kosong = semua'",
       }),
     )
     .then(() => undefined)
     .catch((err) => {
-      tablesReady.crmPembagianTablesV2 = undefined;
+      tablesReady.crmPembagianTablesV3 = undefined;
       throw err;
     });
-  return tablesReady.crmPembagianTablesV2;
+  return tablesReady.crmPembagianTablesV3;
 }
 
 function toAssignment(row: RowDataPacket): Assignment {
@@ -113,7 +127,9 @@ export async function loadAssignments(): Promise<Map<string, Assignment>> {
 
 export async function listTeam(): Promise<TeamMember[]> {
   await ensureTables();
-  const [rows] = await pool.query<RowDataPacket[]>(`SELECT nama, aktif, porsi, libur_mulai, libur_sampai, catatan FROM ${TEAM_TABLE} ORDER BY id`);
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT nama, aktif, porsi, libur_mulai, libur_sampai, catatan, wilayah, produk FROM ${TEAM_TABLE} ORDER BY id`,
+  );
   return rows.map((row) => ({
     nama: row.nama,
     aktif: row.aktif === 1,
@@ -121,19 +137,34 @@ export async function listTeam(): Promise<TeamMember[]> {
     liburMulai: row.libur_mulai ?? null,
     liburSampai: row.libur_sampai ?? null,
     catatan: row.catatan ?? '',
+    wilayah: isWilayah(row.wilayah ?? '') ? row.wilayah : 'semua',
+    produk: String(row.produk ?? '')
+      .split(',')
+      .filter(isRouteProduct),
   }));
 }
 
-/** Ubah porsi, jadwal cuti / sakit, dan catatan satu anggota. */
-export async function updateTeamMember(nama: string, v: { porsi: number; liburMulai: string | null; liburSampai: string | null; catatan: string }) {
+/** Ubah porsi, jadwal cuti / sakit, catatan, dan aturan wilayah / produk satu anggota. */
+export async function updateTeamMember(
+  nama: string,
+  v: { porsi: number; liburMulai: string | null; liburSampai: string | null; catatan: string; wilayah: Wilayah; produk: RouteProduct[] },
+) {
   await ensureTables();
-  await pool.query(`UPDATE ${TEAM_TABLE} SET porsi = ?, libur_mulai = ?, libur_sampai = ?, catatan = ? WHERE nama = ?`, [
-    v.porsi,
-    v.liburMulai,
-    v.liburSampai,
-    v.catatan,
-    nama,
-  ]);
+  await pool.query(
+    `UPDATE ${TEAM_TABLE} SET porsi = ?, libur_mulai = ?, libur_sampai = ?, catatan = ?, wilayah = ?, produk = ? WHERE nama = ?`,
+    [v.porsi, v.liburMulai, v.liburSampai, v.catatan, v.wilayah, v.produk.join(','), nama],
+  );
+}
+
+/**
+ * Pindahkan semua customer yang dipegang `from` ke `to` (mis. "Sherly_fr" -> "Sherly", atau serah terima saat CRM diganti).
+ * Tanggal dibagikan tetap (riwayat), pemindah dicatat di kolom oleh. Mengembalikan jumlah customer yang dipindah.
+ */
+export async function moveCustomers(ds: Dataset, from: string, to: string, by: string): Promise<number> {
+  await ensureTables();
+  const [res] = await pool.query<ResultSetHeader>(`UPDATE ${ASSIGNMENT_TABLE} SET crm = ?, oleh = ? WHERE crm = ?`, [to, by, from]);
+  for (const a of [...ds.assignments.values()]) if (a.crm === from) applyToDataset(ds, a.phone, { ...a, crm: to, by });
+  return res.affectedRows;
 }
 
 export async function getMode(): Promise<DistributionMode> {
@@ -206,6 +237,24 @@ export interface Proposal {
   crm: string; // '' bila tidak ada anggota yang bisa menerima hari ini
   cso: string;
   bookingId: string;
+  produk: RouteProduct; // kategori produk order pertama
+  wilayah: 'ID' | 'HK';
+  /** true = tidak ada anggota yang aturannya cocok & bisa menerima hari ini, jadi dibagikan ke anggota lain. */
+  outsideRule: boolean;
+}
+
+/** Kode booking order pertama yang nama barangnya Gamamilk Plus ECO (GP Eco dipisah dari GP untuk pembagian). */
+async function ecoBookings(ids: string[]): Promise<Set<string>> {
+  const eco = new Set<string>();
+  for (let i = 0; i < ids.length; i += 1000) {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT kode_booking FROM data_transaksi
+        WHERE kode_booking IN (?) AND CONCAT_WS(' ', barang_1, barang, isi_paket) LIKE '%ECO%'`,
+      [ids.slice(i, i + 1000)],
+    );
+    for (const row of rows) eco.add(row.kode_booking);
+  }
+  return eco;
 }
 
 /**
@@ -227,17 +276,24 @@ export async function proposeDistribution(ds: Dataset): Promise<{ proposals: Pro
     return delivered.has(first.id) || ds.refDay - first.day >= DISTRIBUTION_WAIT_DAYS;
   });
 
+  const eco = await ecoBookings(ready.filter((c) => firstOrder(c).product === 'GMPLUS').map((c) => firstOrder(c).id));
+
   // Jatah yang sudah diterima hari ini per anggota; berikutnya ke anggota dengan (jatah + 1) / porsi terkecil.
+  // Hanya anggota yang aturannya cocok (wilayah + produk order pertama); bila tidak ada yang cocok hari ini,
+  // ke anggota yang wilayahnya cocok, lalu ke siapa saja yang menerima, supaya customer tidak tertahan.
   const counts = new Map<string, number>();
   for (const a of ds.assignments.values()) if (a.at.startsWith(today)) counts.set(a.crm, (counts.get(a.crm) ?? 0) + 1);
+  const score = (m: TeamMember) => ((counts.get(m.nama) ?? 0) + 1) / m.porsi;
   const proposals = ready.map((c) => {
+    const first = firstOrder(c);
+    const wilayah = wilayahOf(c.phone);
+    const produk = routeProductOf(first.product, eco.has(first.id));
+    const byRule = available.filter((m) => matchesRule(m, wilayah, produk));
+    const candidates = byRule.length ? byRule : available.filter((m) => matchesWilayah(m, wilayah)).length ? available.filter((m) => matchesWilayah(m, wilayah)) : available;
     let best: TeamMember | null = null;
-    for (const m of available) {
-      const score = ((counts.get(m.nama) ?? 0) + 1) / m.porsi;
-      if (!best || score < ((counts.get(best.nama) ?? 0) + 1) / best.porsi) best = m;
-    }
+    for (const m of candidates) if (!best || score(m) < score(best)) best = m;
     if (best) counts.set(best.nama, (counts.get(best.nama) ?? 0) + 1);
-    return { customer: c, crm: best?.nama ?? '', cso: firstOrder(c).cs, bookingId: firstOrder(c).id };
+    return { customer: c, crm: best?.nama ?? '', cso: first.cs, bookingId: first.id, produk, wilayah, outsideRule: !!best && !byRule.length };
   });
   return { proposals, available };
 }

@@ -2,11 +2,11 @@ import { Suspense } from 'react';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import { Download, MapPin, Package, Users, Wallet } from 'lucide-react';
-import { emptyCapaian } from '@/lib/capaian';
+import { Capaian, emptyCapaian, Tim } from '@/lib/capaian';
 import { getDataset } from '@/lib/dataset';
 import { REPORT_PRODUCTS, todayWib } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
-import { progresReport } from '@/lib/progresOtomatis';
+import { CR_DATA_MONTHS, CrPool, progresReport } from '@/lib/progresOtomatis';
 import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
@@ -26,6 +26,35 @@ export default function ProgresPage({ searchParams }: { searchParams: Promise<Se
 }
 
 const dash = (n: number, fmt = formatNumber) => (n ? fmt(n) : <span className="muted-small">-</span>);
+const upSell = (c: { qty: number; closing: number }) => (c.closing ? formatNumber(c.qty / c.closing, 2) : '-');
+
+/** Jumlah capaian + leads beberapa CS (subtotal per tim). */
+function sumRows(rows: ProgresRowLike[]): Capaian & { leads: number; crBaru: CrPool | null; crRo: CrPool | null } {
+  const t = { ...emptyCapaian(), leads: 0, crBaru: null as CrPool | null, crRo: null as CrPool | null };
+  for (const x of rows) {
+    for (const k of Object.keys(x.total) as (keyof Capaian)[]) t[k] += x.total[k];
+    t.leads += x.leads;
+    if (x.cr) {
+      t.crBaru = { data: (t.crBaru?.data ?? 0) + x.cr.baru.data, closing: (t.crBaru?.closing ?? 0) + x.cr.baru.closing };
+      t.crRo = { data: (t.crRo?.data ?? 0) + x.cr.ro.data, closing: (t.crRo?.closing ?? 0) + x.cr.ro.closing };
+    }
+  }
+  return t;
+}
+type ProgresRowLike = { total: Capaian; leads: number; cr: { baru: CrPool; ro: CrPool } | null };
+
+/** CR satu data pool: persen + "closing / data" kecil di bawahnya. */
+function CrCell({ p }: { p: CrPool | null | undefined }) {
+  if (!p?.data) return <span className="muted-small">-</span>;
+  return (
+    <>
+      {formatPercent(p.closing / p.data, 1)}
+      <div className="muted-small">
+        {formatNumber(p.closing)} / {formatNumber(p.data)}
+      </div>
+    </>
+  );
+}
 const DOW = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
 async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -38,6 +67,8 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
     { closing: 0, qty: 0, omset: 0 },
   );
   const max = Math.max(1, ...r.rows.flatMap((x) => [...x.byKey.values()].map((c) => c.closing)));
+  const tims = (['CRM', 'CSO'] as Tim[]).filter((tim) => r.rows.some((x) => x.tim === tim));
+  const timTotal = new Map(tims.map((tim) => [tim, sumRows(r.rows.filter((x) => x.tim === tim))]));
   const query = `bulan=${r.month}${r.tim ? `&tim=${r.tim}` : ''}${r.produk ? `&produk=${r.produk}` : ''}`;
 
   return (
@@ -73,12 +104,21 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
 
       <div className="stats-grid">
         <Kpi label="Closing / Alamat" value={formatNumber(total.closing)} hint="Customer unik per CS per hari" icon={MapPin} />
-        <Kpi label="Box" value={formatNumber(total.qty)} hint={`Up sell ${total.closing ? formatNumber(total.qty / total.closing, 2) : '-'}`} icon={Package} tone="emerald" />
+        <Kpi
+          label="Box"
+          value={formatNumber(total.qty)}
+          hint={`Up sell ${upSell(total)}${tims.length > 1 ? ` · ${tims.map((tim) => `${tim} ${upSell(timTotal.get(tim)!)}`).join(' · ')}` : ''}`}
+          icon={Package}
+          tone="emerald"
+        />
         <Kpi label="Omset" value={formatCompactRupiah(total.omset)} icon={Wallet} tone="purple" />
         <Kpi label="CS Aktif" value={formatNumber(r.rows.length)} hint="CS yang punya order bulan ini" icon={Users} tone="amber" />
       </div>
 
-      <Card title="Rekap per CS" description="Customer baru = pembelian pertama, RO 1 = pembelian ke-2, RO 2+ = ke-3 dst. CR = closing ÷ leads (hanya CS akuisisi yang punya data leads).">
+      <Card
+        title="Rekap per CS"
+        description={`Customer baru = pembelian pertama, RO 1 = pembelian ke-2, RO 2+ = ke-3 dst. CR = closing ÷ leads (hanya CS akuisisi yang punya data leads). Up sell = box ÷ closing; baris Total = capaian & up sell tim. CR data baru / CR RO 1 up (tim CRM): customer pegangan CRM itu yang order terakhirnya ${CR_DATA_MONTHS} bulan sebelum bulan ini (data baru = baru 1x beli, RO 1 up = sudah ≥ 2x beli), berapa yang beli lagi bulan ini (semua produk). Data baru = pegangan dari Pembagian CRM; RO 1 up = CS CRM yang melayani order terakhirnya.`}
+      >
         <div className="table-wrapper">
           <table className="data-table compact crm-result">
             <thead>
@@ -88,6 +128,8 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
                 <th className="num">Leads</th>
                 <th className="num">Closing</th>
                 <th className="num">CR</th>
+                <th className="num" title="Customer baru 1x beli (order terakhir 2 bulan sebelum bulan ini) yang beli lagi bulan ini">CR data baru</th>
+                <th className="num" title="Customer sudah ≥ 2x beli (order terakhir 2 bulan sebelum bulan ini) yang beli lagi bulan ini">CR RO 1 up</th>
                 <th className="num">Baru</th>
                 <th className="num">RO 1</th>
                 <th className="num">RO 2+</th>
@@ -97,27 +139,60 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
               </tr>
             </thead>
             <tbody>
-              {r.rows.map((x) => (
-                <tr key={`${x.tim}|${x.cs}`}>
-                  <td>
-                    <strong>{x.cs}</strong>
-                  </td>
-                  <td>
-                    <span className={`pill tone-${x.tim === 'CRM' ? 'success' : 'info'}`}>{x.tim}</span>
-                  </td>
-                  <td className="num">{dash(x.leads)}</td>
-                  <td className="num">
-                    <strong>{formatNumber(x.total.closing)}</strong>
-                  </td>
-                  <td className="num">{x.leads ? formatPercent(x.total.closing / x.leads, 1) : '-'}</td>
-                  <td className="num">{dash(x.total.baru)}</td>
-                  <td className="num">{dash(x.total.ro1)}</td>
-                  <td className="num">{dash(x.total.ro2)}</td>
-                  <td className="num">{formatNumber(x.total.qty)}</td>
-                  <td className="num">{x.total.closing ? formatNumber(x.total.qty / x.total.closing, 2) : '-'}</td>
-                  <td className="num nowrap">{formatRupiah(x.total.omset)}</td>
-                </tr>
-              ))}
+              {tims.map((tim) => {
+                const t = timTotal.get(tim)!;
+                return [
+                  ...r.rows
+                    .filter((x) => x.tim === tim)
+                    .map((x) => (
+                      <tr key={`${x.tim}|${x.cs}`}>
+                        <td>
+                          <strong>{x.cs}</strong>
+                        </td>
+                        <td>
+                          <span className={`pill tone-${x.tim === 'CRM' ? 'success' : 'info'}`}>{x.tim}</span>
+                        </td>
+                        <td className="num">{dash(x.leads)}</td>
+                        <td className="num">
+                          <strong>{formatNumber(x.total.closing)}</strong>
+                        </td>
+                        <td className="num">{x.leads ? formatPercent(x.total.closing / x.leads, 1) : '-'}</td>
+                        <td className="num nowrap">
+                          <CrCell p={x.cr?.baru} />
+                        </td>
+                        <td className="num nowrap">
+                          <CrCell p={x.cr?.ro} />
+                        </td>
+                        <td className="num">{dash(x.total.baru)}</td>
+                        <td className="num">{dash(x.total.ro1)}</td>
+                        <td className="num">{dash(x.total.ro2)}</td>
+                        <td className="num">{formatNumber(x.total.qty)}</td>
+                        <td className="num">{upSell(x.total)}</td>
+                        <td className="num nowrap">{formatRupiah(x.total.omset)}</td>
+                      </tr>
+                    )),
+                  <tr key={`total|${tim}`} className="row-total">
+                    <th colSpan={2}>Total {tim}</th>
+                    <td className="num">{dash(t.leads)}</td>
+                    <td className="num">{formatNumber(t.closing)}</td>
+                    <td className="num">{t.leads ? formatPercent(t.closing / t.leads, 1) : '-'}</td>
+                    <td className="num nowrap">
+                      <CrCell p={t.crBaru} />
+                    </td>
+                    <td className="num nowrap">
+                      <CrCell p={t.crRo} />
+                    </td>
+                    <td className="num">{dash(t.baru)}</td>
+                    <td className="num">{dash(t.ro1)}</td>
+                    <td className="num">{dash(t.ro2)}</td>
+                    <td className="num">{formatNumber(t.qty)}</td>
+                    <td className="num">
+                      <strong>{upSell(t)}</strong>
+                    </td>
+                    <td className="num nowrap">{formatRupiah(t.omset)}</td>
+                  </tr>,
+                ];
+              })}
             </tbody>
           </table>
         </div>

@@ -15,7 +15,7 @@ export default function PerformaBlastPage({ searchParams }: { searchParams: Prom
     <>
       <PageHeader
         title="Performa Blast CRM"
-        description="Otomatis tanpa input: data ter-blast dari Jadwal Blasting, closing / box / omset dari data transaksi order CRM, dan spend dari Biaya CRM Harian (diskon ongkir + biaya lain)."
+        description="Otomatis tanpa input: data ter-blast dari Jadwal Blasting, closing / box / omset dari data transaksi order CRM, dan spend = voucher ongkir (ongkir + biaya penanganan yang ditanggung) + cashback dari data transaksi."
       />
       <Suspense fallback={<LoadingBlock label="Menghitung performa blast..." />}>
         <Performa searchParams={searchParams} />
@@ -116,7 +116,6 @@ async function Performa({ searchParams }: { searchParams: Promise<SearchParams> 
         <div className="table-toolbar">
           <span>
             <strong>Performa harian · {produk ? reportProductLabel(produk) : 'semua produk'}</strong> · CR = closing ÷ data ter-blast, CPA = spend ÷ omset
-            {produk && ' · spend per produk hanya diskon ongkir (biaya lain tidak per produk)'}
           </span>
         </div>
         <div className="table-wrapper">

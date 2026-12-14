@@ -1,9 +1,9 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import Form from 'next/form';
-import { Download, Gift, ShoppingBag, Truck, Wallet } from 'lucide-react';
+import { Download, Gift, Package, Truck, Wallet } from 'lucide-react';
 import { getDataset } from '@/lib/dataset';
-import { monthParam, promoReport, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
+import { GiftRekap, monthParam, promoReport, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
 import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
@@ -14,7 +14,7 @@ export default function PromoPage({ searchParams }: { searchParams: Promise<Sear
     <>
       <PageHeader
         title="Omset & Promo Harian"
-        description="Otomatis dari data transaksi order CRM (tanpa input): omset, closing, box, diskon ongkir, free produk, dan hadiah per hari. Order batal, retur, dan marketplace tidak dihitung."
+        description="Otomatis dari data transaksi order CRM (tanpa input): omset, closing, box, ongkir, biaya penanganan COD, voucher ongkir, cashback, free produk, dan hadiah per hari. Order batal, retur, dan marketplace tidak dihitung."
       />
       <Suspense fallback={<LoadingBlock label="Menghitung omset & promo..." />}>
         <Promo searchParams={searchParams} />
@@ -34,6 +34,7 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const r = await promoReport(await getDataset(), month, produk);
   const t = r.total;
   const hasSp = r.totalSalesPromotion > 0;
+  const kirim = t.ongkir + t.fee; // ongkir + biaya penanganan COD
 
   return (
     <>
@@ -60,9 +61,27 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
 
       <div className="stats-grid">
         <Kpi label="Omset CRM" value={formatCompactRupiah(t.omset)} hint={`${formatNumber(t.closing)} closing · ${formatNumber(t.qty)} box`} icon={Wallet} />
-        <Kpi label="Diskon Ongkir" value={formatCompactRupiah(t.diskon)} hint={`${pct(t.diskon, t.omset)} dari omset`} icon={Truck} tone="amber" />
-        <Kpi label="Free Produk" value={`${formatNumber(t.freeProduk)} pcs`} hint="Produk gratis (kolom hadiah)" icon={ShoppingBag} tone="emerald" />
-        <Kpi label="Hadiah" value={`${formatNumber(t.hadiah)} pcs`} hint="Toples, gelas, totebag, mug, dll." icon={Gift} tone="purple" />
+        <Kpi
+          label="Ongkir + Penanganan"
+          value={formatCompactRupiah(kirim)}
+          hint={`ongkir ${formatCompactRupiah(t.ongkir)} · biaya penanganan COD ${formatCompactRupiah(t.fee)}`}
+          icon={Package}
+          tone="purple"
+        />
+        <Kpi
+          label="Voucher Ongkir"
+          value={formatCompactRupiah(t.diskon)}
+          hint={`${pct(t.diskon, kirim)} dari ongkir + penanganan · ${pct(t.diskon, t.omset)} dari omset · cashback ${formatCompactRupiah(t.cashback)} (${formatNumber(t.cashbackOrders)} order)`}
+          icon={Truck}
+          tone="amber"
+        />
+        <Kpi
+          label="Free Produk & Hadiah"
+          value={`${formatNumber(t.freeProduk + t.hadiah)} pcs`}
+          hint={`${formatNumber(t.freeProduk)} pcs free produk · ${formatNumber(t.hadiah)} pcs hadiah (rincian per item di bawah)`}
+          icon={Gift}
+          tone="emerald"
+        />
       </div>
 
       {!produk && (
@@ -75,8 +94,12 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                   <th className="num">Closing</th>
                   <th className="num">Box</th>
                   <th className="num">Omset</th>
-                  <th className="num">Diskon ongkir</th>
-                  <th className="num">% omset</th>
+                  <th className="num">Ongkir</th>
+                  <th className="num">Biaya penanganan</th>
+                  <th className="num">Voucher ongkir</th>
+                  <th className="num" title="Voucher ongkir ÷ (ongkir + biaya penanganan)">% ditanggung</th>
+                  <th className="num" title="Voucher ongkir ÷ omset">% omset</th>
+                  <th className="num" title="Dari keterangan &quot;CASHBACK 10000&quot;; harga sudah dipotong">Cashback</th>
                   <th className="num">Free produk</th>
                   <th className="num">Hadiah</th>
                   <th className="num">Sales promo (Progres)</th>
@@ -91,8 +114,12 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                     <td className="num">{formatNumber(p.t.closing)}</td>
                     <td className="num">{formatNumber(p.t.qty)}</td>
                     <td className="num nowrap">{formatRupiah(p.t.omset)}</td>
+                    <td className="num nowrap">{formatRupiah(p.t.ongkir)}</td>
+                    <td className="num nowrap">{dash(p.t.fee, formatRupiah)}</td>
                     <td className="num nowrap">{formatRupiah(p.t.diskon)}</td>
+                    <td className="num">{pct(p.t.diskon, p.t.ongkir + p.t.fee)}</td>
                     <td className="num">{pct(p.t.diskon, p.t.omset)}</td>
+                    <td className="num nowrap">{dash(p.t.cashback, formatRupiah)}</td>
                     <td className="num">{dash(p.t.freeProduk)}</td>
                     <td className="num">{dash(p.t.hadiah)}</td>
                     <td className="num nowrap">{dash(p.salesPromotion, formatRupiah)}</td>
@@ -103,6 +130,11 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
           </div>
         </Card>
       )}
+
+      <div className="grid-2">
+        <GiftTable title="Rekap Free Produk" description="Produk gratis per item dari kolom hadiah." rows={r.gifts.filter((g) => g.product)} />
+        <GiftTable title="Rekap Hadiah" description="Merchandise per item (toples, gelas, totebag, dll.)." rows={r.gifts.filter((g) => !g.product)} />
+      </div>
 
       <section className="table-card">
         <div className="table-toolbar">
@@ -118,8 +150,12 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                 <th className="num">Closing</th>
                 <th className="num">Box</th>
                 <th className="num">Omset</th>
-                <th className="num">Diskon ongkir</th>
-                <th className="num">% omset</th>
+                <th className="num">Ongkir</th>
+                <th className="num">Biaya penanganan</th>
+                <th className="num">Voucher ongkir</th>
+                <th className="num" title="Voucher ongkir ÷ (ongkir + biaya penanganan)">% ditanggung</th>
+                <th className="num" title="Voucher ongkir ÷ omset">% omset</th>
+                <th className="num" title="Dari keterangan &quot;CASHBACK 10000&quot;; harga sudah dipotong">Cashback</th>
                 <th className="num">Free produk</th>
                 <th className="num">Hadiah</th>
                 {hasSp && <th className="num">Sales promo (Progres)</th>}
@@ -132,8 +168,12 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                   <td className="num">{dash(d.t.closing)}</td>
                   <td className="num">{dash(d.t.qty)}</td>
                   <td className="num nowrap">{dash(d.t.omset, formatRupiah)}</td>
+                  <td className="num nowrap">{dash(d.t.ongkir, formatRupiah)}</td>
+                  <td className="num nowrap">{dash(d.t.fee, formatRupiah)}</td>
                   <td className="num nowrap">{dash(d.t.diskon, formatRupiah)}</td>
+                  <td className="num">{d.t.ongkir + d.t.fee ? pct(d.t.diskon, d.t.ongkir + d.t.fee) : ''}</td>
                   <td className="num">{d.t.omset ? pct(d.t.diskon, d.t.omset) : ''}</td>
+                  <td className="num nowrap">{dash(d.t.cashback, formatRupiah)}</td>
                   <td className="num">{dash(d.t.freeProduk)}</td>
                   <td className="num">{dash(d.t.hadiah)}</td>
                   {hasSp && <td className="num nowrap">{dash(d.salesPromotion, formatRupiah)}</td>}
@@ -146,8 +186,12 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                 <td className="num">{formatNumber(t.closing)}</td>
                 <td className="num">{formatNumber(t.qty)}</td>
                 <td className="num nowrap">{formatRupiah(t.omset)}</td>
+                <td className="num nowrap">{formatRupiah(t.ongkir)}</td>
+                <td className="num nowrap">{formatRupiah(t.fee)}</td>
                 <td className="num nowrap">{formatRupiah(t.diskon)}</td>
+                <td className="num">{pct(t.diskon, kirim)}</td>
                 <td className="num">{pct(t.diskon, t.omset)}</td>
+                <td className="num nowrap">{formatRupiah(t.cashback)}</td>
                 <td className="num">{formatNumber(t.freeProduk)}</td>
                 <td className="num">{formatNumber(t.hadiah)}</td>
                 {hasSp && <td className="num nowrap">{formatRupiah(r.totalSalesPromotion)}</td>}
@@ -158,9 +202,51 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
       </section>
 
       <p className="muted-small">
-        Diskon ongkir = kolom <code>diskon</code> di data transaksi (ongkir + fee COD yang ditanggung). Free produk & hadiah dihitung dari kolom{' '}
+        Ongkir = kolom <code>ongkir</code>, biaya penanganan = kolom <code>fee</code> (biaya penanganan COD), voucher ongkir = kolom{' '}
+        <code>diskon</code> (potongan ongkir + biaya penanganan yang ditanggung perusahaan, jadi biaya penanganan yang ditanggung sudah termasuk di
+        voucher). % ditanggung = voucher ÷ (ongkir + biaya penanganan); sisanya dibayar customer. Cashback diambil dari catatan
+        &quot;CASHBACK 10000&quot; di kolom <code>keterangan</code>; harganya sudah dipotong, jadi omset sudah bersih dari cashback. Free produk & hadiah dihitung dari kolom{' '}
         <code>hadiah</code> (mis. &quot;1_Gamamilk Plus Eco; 1_Toples CRM&quot;) dalam pcs. Closing = no. HP unik per hari.
       </p>
     </>
+  );
+}
+
+/** Rekap hadiah / free produk per item: jumlah order dan total pcs. */
+function GiftTable({ title, description, rows }: { title: string; description: string; rows: GiftRekap[] }) {
+  return (
+    <Card title={title} description={description}>
+      {rows.length === 0 ? (
+        <p className="muted-small">Tidak ada di bulan ini.</p>
+      ) : (
+        <div className="table-wrapper">
+          <table className="data-table compact crm-result">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th className="num">Order</th>
+                <th className="num">Pcs</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((g) => (
+                <tr key={g.name}>
+                  <td>{g.name}</td>
+                  <td className="num">{formatNumber(g.orders)}</td>
+                  <td className="num">{formatNumber(g.qty)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>Total ({formatNumber(rows.length)} item)</th>
+                <td className="num">{formatNumber(rows.reduce((s, g) => s + g.orders, 0))}</td>
+                <td className="num">{formatNumber(rows.reduce((s, g) => s + g.qty, 0))} pcs</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

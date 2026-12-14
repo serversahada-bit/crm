@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { getView } from '@/lib/dataset';
 import { campaignProgress, campaignStatus, createCampaign, deleteCampaign, findCampaign, loadMembers, resnapshotCampaign, setClosingValid } from '@/lib/kampanye';
-import { normalizePhone, PRODUCT_FILTERS } from '@/lib/normalize';
+import { matchTeamClosing, UnmatchedEntry } from '@/lib/kampanyeMatch';
+import { PRODUCT_FILTERS } from '@/lib/normalize';
 import { SEGMENTS, SegmentId } from '@/lib/rfm';
 import { field, FormState } from '@/lib/userForm';
 
@@ -58,40 +59,37 @@ export async function validateClosingAction(fd: FormData) {
   refresh();
 }
 
-export type MatchState = { error?: string; ok?: string; unmatched?: string[] } | undefined;
+export type MatchState = { error?: string; ok?: string; unmatched?: UnmatchedEntry[]; more?: number } | undefined;
+
+/** Isian tidak cocok yang dikirim balik ke layar; sisanya hanya dihitung. */
+const MAX_UNMATCHED_SHOWN = 300;
 
 /**
- * Cocokkan closing sistem dengan rekap closing tim: daftar no. HP / kode booking (dipisah baris, koma, spasi, atau tab).
- * Closing yang cocok ditandai valid; isian tim yang tidak ditemukan sebagai closing kampanye dikembalikan untuk dicek.
+ * Cocokkan closing sistem dengan rekap closing tim: tempelan kolom / baris dari sheet tim. No. HP dan kode booking / resi
+ * diambil otomatis (lihat kampanyeMatch.ts). Closing yang cocok ditandai valid; isian yang tidak cocok dikembalikan dengan alasannya.
  */
 export async function matchClosingAction(_prev: MatchState, fd: FormData): Promise<MatchState> {
   const me = await requireAdmin();
   const campaign = await findCampaign(readId(fd));
   if (!campaign) return { error: 'Kampanye tidak ditemukan.' };
-  const tokens = [...new Set(field(fd, 'data').split(/[\s,;]+/).map((t) => t.trim()).filter((t) => t.length >= 5))];
-  if (!tokens.length) return { error: 'Tempel daftar no. HP atau kode booking closing dari rekap tim.' };
 
   const { ds } = await getView(campaign.produk);
-  const closed = campaignProgress(ds, campaign, await loadMembers(campaign.id)).members.filter((m) => m.closingDate);
-  const byPhone = new Map(closed.map((m) => [m.phone, m]));
-  const byBooking = new Map(closed.flatMap((m) => m.closingOrders.map((o) => [o.id.toUpperCase(), m] as const)));
+  const progress = campaignProgress(ds, campaign, await loadMembers(campaign.id));
+  const result = await matchTeamClosing(ds, campaign, progress, field(fd, 'data'));
+  if (!result.tokens) return { error: 'Tidak ada no. HP, kode booking, atau resi yang terbaca. Tempel kolom / baris dari rekap closing tim.' };
 
-  const matched = new Set<string>();
-  const unmatched: string[] = [];
-  for (const t of tokens) {
-    const m = byPhone.get(normalizePhone(t) ?? '') ?? byBooking.get(t.toUpperCase());
-    if (m) matched.add(m.phone);
-    else unmatched.push(t);
-  }
-  await setClosingValid(campaign.id, [...matched], true, me.username);
+  const matched = new Set(result.matched);
+  await setClosingValid(campaign.id, result.matched, true, me.username);
   refresh();
-  const notInTeam = closed.filter((m) => !matched.has(m.phone) && !m.validAt).length;
+  const notInTeam = progress.members.filter((m) => m.closingDate && !m.validAt && !matched.has(m.phone)).length;
+  const { unmatched } = result;
   return {
     ok:
-      `${matched.size} closing cocok dan ditandai valid.` +
-      (unmatched.length ? ` ${unmatched.length} isian tim tidak ditemukan sebagai closing kampanye ini (lihat daftar di bawah).` : '') +
-      (notInTeam ? ` ${notInTeam} closing sistem belum ada di rekap tim.` : ''),
-    unmatched: unmatched.slice(0, 100),
+      `${result.tokens} isian terbaca: ${matched.size} customer closing cocok dan ditandai valid.` +
+      (unmatched.length ? ` ${unmatched.length} isian tim tidak dihitung closing kampanye ini (alasannya di bawah).` : '') +
+      (notInTeam ? ` ${notInTeam} closing sistem belum ada di rekap tim (lihat tab Closing).` : ''),
+    unmatched: unmatched.slice(0, MAX_UNMATCHED_SHOWN),
+    more: Math.max(0, unmatched.length - MAX_UNMATCHED_SHOWN),
   };
 }
 

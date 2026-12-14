@@ -80,27 +80,42 @@ export const CHANNEL_CRM = 'CRM (Repeat Order)';
 /** Order dari iklan / WA yang ditangani CS akuisisi (CSO). */
 export const CHANNEL_CSO = 'Iklan / WA (Akuisisi)';
 
-/** Channel penjualan, diturunkan dari keterangan, tipe pembayaran, dan kolom adv. */
-export function classifyChannel(ket: string | null, payment: string | null, adv: string | null): string {
+/** Order dari data customer marketplace / TikTok yang di-follow up CS (adv "CRM:MP", "CRM:DATA MP", ro "MP", dst.). */
+export const CHANNEL_DATA_MP = 'Data MP / TikTok';
+
+/**
+ * Tanda data MP di kolom adv atau ro: "CRM:MP", "CRM:DATA MP", "CRM:DATAMP", "CRM:DATADARIMP", "CRM:customer mp",
+ * ro "MP" / "1MP". "MT", "CRM:Platform", dll. tidak ikut. Sama persis dengan MP_TAG_SQL.
+ */
+const MP_TAG = /(^|[^a-z])mp([^a-z]|$)|datamp|darimp/i;
+const MP_TAG_SQL = "'(^|[^a-z])mp([^a-z]|$)|datamp|darimp'";
+
+/** Channel penjualan, diturunkan dari keterangan, tipe pembayaran, serta kolom adv dan ro. */
+export function classifyChannel(ket: string | null, payment: string | null, adv: string | null, ro?: string | null): string {
   const s = `${ket ?? ''} ${payment ?? ''}`.toLowerCase();
   if (s.includes('shopee')) return 'Shopee';
   if (s.includes('tiktok')) return 'TikTok';
   if (s.includes('lazada')) return 'Lazada';
   if (s.includes('tokopedia')) return 'Tokopedia';
+  if (MP_TAG.test(adv ?? '') || MP_TAG.test(ro ?? '')) return CHANNEL_DATA_MP;
   if ((adv ?? '').toUpperCase().startsWith('CRM')) return CHANNEL_CRM;
   return CHANNEL_CSO;
 }
 
-/** Channel marketplace. Order dari channel ini bukan data CRM: tidak dimuat sama sekali dan tidak tampil di Riwayat Transaksi. */
-export const MARKETPLACE_CHANNELS = ['Shopee', 'TikTok', 'Lazada', 'Tokopedia'];
+/**
+ * Channel marketplace / data MP. Order dari channel ini bukan data CRM: tidak dimuat sama sekali, jadi tidak muncul
+ * di menu mana pun (customer, RFM, pembagian, kampanye, laporan otomatis) dan tidak tampil di Riwayat Transaksi.
+ */
+export const MARKETPLACE_CHANNELS = ['Shopee', 'TikTok', 'Lazada', 'Tokopedia', CHANNEL_DATA_MP];
 
 export function isMarketplace(channel: string): boolean {
   return MARKETPLACE_CHANNELS.includes(channel);
 }
 
-/** Kondisi SQL (tabel data_transaksi) yang sama dengan classifyChannel untuk order marketplace. */
+/** Kondisi SQL (tabel data_transaksi) yang sama dengan classifyChannel untuk order marketplace / data MP. */
 export const MARKETPLACE_SQL =
-  "(CONCAT(IFNULL(LEFT(keterangan, 60), ''), ' ', IFNULL(tipe_pembayaran, '')) REGEXP 'shopee|tiktok|lazada|tokopedia')";
+  "(CONCAT(IFNULL(LEFT(keterangan, 60), ''), ' ', IFNULL(tipe_pembayaran, '')) REGEXP 'shopee|tiktok|lazada|tokopedia'" +
+  ` OR IFNULL(adv, '') REGEXP ${MP_TAG_SQL} OR IFNULL(ro, '') REGEXP ${MP_TAG_SQL})`;
 
 export type CustomerSource = 'cso' | 'crm';
 

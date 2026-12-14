@@ -86,4 +86,10 @@ export function capaianPerCs(
   return [...result.values()].sort((a, b) => a.tim.localeCompare(b.tim) || b.total.qty - a.total.qty);
 }
 
+/**
+ * Kunci nama CS / CRM: kata pertama huruf kecil, jadi variasi penulisan satu orang jadi satu,
+ * mis. "SHERLY", "sherly:-", "SHERLY_FR", "Sherly_fr" -> "sherly"; "Fitria gm premium" -> "fitria".
+ */
+export const csKey = (name: string) => name.toLowerCase().match(/[a-z]+/)?.[0] ?? '';
+
 export const productFilter = (codes: ProductCode[] | null) => (o: Order) => !codes || codes.includes(o.product);

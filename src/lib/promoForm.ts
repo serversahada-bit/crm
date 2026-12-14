@@ -80,14 +80,31 @@ export function splitSheetLine(line: string): string[] {
 }
 
 /** "2026-10-05", "5/10/2026", atau (bila `month` diisi) "5" -> "2026-10-05". Selain itu null. */
+/** Nama bulan Indonesia & Inggris (lengkap / singkatan, 3 huruf pertama) -> 1-12. */
+const MONTH_NAMES: Record<string, number> = {
+  jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, aug: 8, sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12,
+};
+
+/**
+ * Tanggal dari sel sheet -> "YYYY-MM-DD", atau null. Dikenali: 2026-12-04, 04/12/2026, 4-12-2026, 4.12.26, "4 Desember 2026",
+ * "Jumat, 4 Des 2026", "04-Dec-2026", "4 Desember" (tahun dari `month`), dan angka hari saja bila `month` ("YYYY-MM") diisi.
+ */
 export function parseSheetDate(raw: string, month?: string): string | null {
-  const s = raw.trim();
+  const s = raw.trim().replace(/^[A-Za-z']+,\s*/, ''); // buang nama hari, mis. "Jumat, "
+  const fallbackYear = month ? Number(month.slice(0, 4)) : null;
+  const year = (y: string | undefined) => (y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : fallbackYear);
   let iso: string | null = null;
+  const build = (y: number | null, m: number, d: number) =>
+    y && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
   if (DATE_RE.test(s)) iso = s;
   else if (month && /^\d{1,2}$/.test(s)) iso = `${month}-${s.padStart(2, '0')}`;
   else {
-    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (m) iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    const num = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/);
+    const named = s.match(/^(\d{1,2})[\s.-]+([A-Za-z]{3,})\.?(?:[\s.-]+(\d{4}|\d{2}))?$/);
+    if (num) iso = build(year(num[3]), Number(num[2]), Number(num[1]));
+    else if (named && MONTH_NAMES[named[2].slice(0, 3).toLowerCase()]) {
+      iso = build(year(named[3]), MONTH_NAMES[named[2].slice(0, 3).toLowerCase()], Number(named[1]));
+    }
   }
   if (!iso) return null;
   const d = new Date(iso);

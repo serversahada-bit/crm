@@ -42,7 +42,8 @@ async function KampanyeList() {
     }),
   );
   const segmentCounts = new Map<string, number>();
-  for (const c of view.customers) segmentCounts.set(c.segment, (segmentCounts.get(c.segment) ?? 0) + 1);
+  // Sama dengan isi daftar kampanye: customer yang baru beli produk lain tidak dihitung.
+  for (const c of view.customers) if (!c.boughtRecently) segmentCounts.set(c.segment, (segmentCounts.get(c.segment) ?? 0) + 1);
 
   return (
     <section className="table-card">

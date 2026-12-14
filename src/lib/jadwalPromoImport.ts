@@ -17,7 +17,7 @@ const HEADERS: [RegExp, Field][] = [
   [/keterangan/, 'keterangan'],
   [/desain|cw/, 'jadwalDesain'],
   [/jumlah bonus/, 'jumlahBonus'],
-  [/sisa bonus/, 'sisaBonus'],
+  [/sisa bonus/, 'sisaBonus'], // juga "Sisa Bonus Bulan Lalu" (template baru)
   [/alamat/, 'alamat'],
   [/box/, 'box'],
   [/value/, 'valueCreation'],
@@ -35,7 +35,7 @@ export const TEMPLATE_HEADERS = [
   'Keterangan',
   'Jadwal Order Desain & CW',
   'Jumlah Bonus',
-  'Sisa Bonus',
+  'Sisa Bonus Bulan Lalu',
   'Value Creation',
 ] as const;
 
@@ -65,7 +65,7 @@ export function parseProducts(raw: string): JpProduct[] {
 function parseTanggal(raw: string, fallbackMonth: string): { tanggal: string; allDay: boolean } | null {
   const s = raw.trim();
   if (!s || /all ?day|sebulan|full/i.test(s)) return { tanggal: '', allDay: true };
-  const iso = excelDate(s) ?? parseSheetDate(s.slice(0, 10)) ?? parseSheetDate(s, fallbackMonth || undefined);
+  const iso = excelDate(s) ?? parseSheetDate(s, fallbackMonth || undefined) ?? parseSheetDate(s.slice(0, 10));
   return iso ? { tanggal: iso, allDay: false } : null;
 }
 

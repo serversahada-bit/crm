@@ -2,6 +2,7 @@
 // Order CSO yang retur tetap berstatus "1" di data_transaksi, jadi status pengirimannya harus dicek lewat no. resi.
 import type { RowDataPacket } from 'mysql2';
 import { pool } from './db';
+import { loadSheetResi, syncSources } from './returSheet';
 
 export type ReturKind = 'Retur' | 'Gagal kirim';
 
@@ -30,8 +31,22 @@ function toInfo(row: RowDataPacket): ReturInfo {
   return { kind: row.retur ? 'Retur' : 'Gagal kirim', reason: cleanReason(row.alasan) };
 }
 
-/** Semua resi yang retur / gagal kirim (beberapa ribu baris). */
+/**
+ * Semua resi yang retur / gagal kirim (beberapa ribu baris): tabel tracking ekspedisi + sheet retur admin / FF.
+ * Resi di sheet FF = paket yang benar-benar kembali, jadi dihitung Retur walaupun status di tracking belum berubah.
+ */
 export async function loadFailedDeliveries(): Promise<Map<string, ReturInfo>> {
   const [rows] = await pool.query<RowDataPacket[]>(`${SELECT_FAILED} WHERE ${TRACKING_FAILED_SQL}`);
-  return new Map(rows.map((row) => [row.tracking_id, toInfo(row)]));
+  const map = new Map<string, ReturInfo>(rows.map((row) => [row.tracking_id, toInfo(row)]));
+  try {
+    await syncSources();
+    for (const [resi, sheet] of await loadSheetResi()) {
+      const reason = map.get(resi)?.reason || `Data retur FF (${sheet.label})`;
+      map.set(resi, { kind: 'Retur', reason });
+    }
+  } catch (err) {
+    // Sheet FF / tabelnya bermasalah: tetap pakai data tracking saja.
+    console.error('[crm] Gagal membaca retur dari sheet FF:', err);
+  }
+  return map;
 }

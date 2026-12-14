@@ -77,21 +77,27 @@ export async function importPertumbuhanSheet(_prev: FormState, fd: FormData): Pr
 }
 
 /** Target bulanan satu CS (alamat & box). Capaian dihitung otomatis dari data order, jadi tidak disimpan. */
-export async function saveTargetAction(_prev: FormState, fd: FormData): Promise<FormState> {
+/**
+ * Simpan target satu bulan untuk semua anggota Tim CRM sekaligus (form "Isi target"). Baris kosong dilewati, kecuali
+ * sebelumnya punya target (had_i): targetnya dihapus (diisi kosong).
+ */
+export async function saveTeamTargetsAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const me = await requireUser();
   const tahun = readTahun(fd);
   if (!tahun) return { error: 'Tahun tidak valid.' };
   const bulan = Number(field(fd, 'bulan'));
   if (!Number.isInteger(bulan) || bulan < 1 || bulan > 12) return { error: 'Pilih bulan.' };
-  const cs = field(fd, 'cs').replace(/\s+/g, ' ').toUpperCase().slice(0, 100);
-  if (!cs) return { error: 'Nama CS wajib diisi.' };
-  const targetAlamat = intField(fd, 'target_alamat');
-  const targetBox = intField(fd, 'target_box');
-  if (targetAlamat === null && targetBox === null) return { error: 'Isi target alamat atau target box.' };
-  await upsertPertumbuhan(
-    [{ tahun, bulan, cs, targetAlamat, targetBox, capaianAlamat: null, capaianBox: null, crRo0: null, crRo1: null, upselling: null, catatan: field(fd, 'catatan').slice(0, 300) }],
-    me.username,
-  );
+  const n = Math.min(Number(field(fd, 'n')) || 0, 50);
+  const rows: PertumbuhanInput[] = [];
+  for (let i = 0; i < n; i++) {
+    const cs = field(fd, `cs_${i}`).replace(/\s+/g, ' ').toUpperCase().slice(0, 100);
+    const targetAlamat = intField(fd, `alamat_${i}`);
+    const targetBox = intField(fd, `box_${i}`);
+    if (!cs || (targetAlamat === null && targetBox === null && field(fd, `had_${i}`) !== '1')) continue;
+    rows.push({ tahun, bulan, cs, targetAlamat, targetBox, capaianAlamat: null, capaianBox: null, crRo0: null, crRo1: null, upselling: null, catatan: '' });
+  }
+  if (!rows.length) return { error: 'Isi target alamat atau target box minimal untuk satu CS.' };
+  await upsertPertumbuhan(rows, me.username);
   refresh();
-  return { ok: `Target ${cs} ${bulanLabel(bulan)} ${tahun} tersimpan.` };
+  return { ok: `Target ${bulanLabel(bulan)} ${tahun} tersimpan untuk ${rows.map((r) => r.cs).join(', ')}.` };
 }

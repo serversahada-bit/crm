@@ -3,7 +3,18 @@
 import { refresh } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { getDataset } from '@/lib/dataset';
-import { addTeamMember, assignManually, distributeNewCustomers, removeTeamMember, setMode, setTeamMemberActive, updateTeamMember } from '@/lib/pembagian';
+import {
+  addTeamMember,
+  assignManually,
+  distributeNewCustomers,
+  listTeam,
+  moveCustomers,
+  removeTeamMember,
+  setMode,
+  setTeamMemberActive,
+  updateTeamMember,
+} from '@/lib/pembagian';
+import { isRouteProduct, isWilayah } from '@/lib/pembagianRules';
 import { field, FormState } from '@/lib/userForm';
 
 export async function addMember(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -55,7 +66,16 @@ export async function updateMemberAction(_prev: FormState, fd: FormData): Promis
   if ((liburMulai && !DATE_RE.test(liburMulai)) || (liburSampai && !DATE_RE.test(liburSampai))) return { error: 'Tanggal cuti tidak valid.' };
   if (liburMulai && !liburSampai) return { error: 'Isi juga tanggal selesai cuti / sakit.' };
   if (liburMulai && liburSampai && liburSampai < liburMulai) return { error: 'Tanggal selesai cuti harus sesudah tanggal mulai.' };
-  await updateTeamMember(nama, { porsi, liburMulai, liburSampai, catatan: field(fd, 'catatan').slice(0, 150) });
+  const wilayah = field(fd, 'wilayah');
+  const produk = fd.getAll('produk').map(String).filter(isRouteProduct);
+  await updateTeamMember(nama, {
+    porsi,
+    liburMulai,
+    liburSampai,
+    catatan: field(fd, 'catatan').slice(0, 150),
+    wilayah: isWilayah(wilayah) ? wilayah : 'semua',
+    produk,
+  });
   refresh();
   return { ok: `Pengaturan ${nama} tersimpan.` };
 }
@@ -64,7 +84,20 @@ export async function updateMemberAction(_prev: FormState, fd: FormData): Promis
 export async function assignCrm(fd: FormData) {
   const me = await requireAdmin();
   const phone = field(fd, 'phone');
-  if (!/^628\d{7,12}$/.test(phone)) return;
+  if (!/^(628\d{7,12}|852\d{8})$/.test(phone)) return;
   await assignManually(await getDataset(), phone, field(fd, 'crm'), me.username);
   refresh();
+}
+
+/** Pindahkan semua customer seorang CRM (anggota atau riwayat, mis. Sherly_fr) ke anggota tim lain. */
+export async function moveCustomersAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireAdmin();
+  const from = field(fd, 'from');
+  const to = field(fd, 'to');
+  if (!from || !to) return { error: 'Pilih CRM tujuan.' };
+  if (from === to) return { error: 'CRM tujuan sama dengan asal.' };
+  if (!(await listTeam()).some((m) => m.nama === to)) return { error: `${to} bukan anggota tim CRM.` };
+  const n = await moveCustomers(await getDataset(), from, to, me.username);
+  refresh();
+  return { ok: `${n} customer ${from} dipindah ke ${to}.` };
 }

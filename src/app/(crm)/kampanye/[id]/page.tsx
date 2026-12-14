@@ -167,7 +167,7 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
           value={formatNumber(progress.target)}
           hint={
             progress.boughtBefore
-              ? `${formatNumber(campaign.targetCount)} di daftar, ${formatNumber(progress.boughtBefore)} sudah beli sebelum mulai`
+              ? `${formatNumber(campaign.targetCount)} di daftar, ${formatNumber(progress.boughtBefore)} sudah beli lagi`
               : `Customer ${segment?.label ?? ''} per ${formatDate(campaign.snapshotDate)}`
           }
           icon={Users}
@@ -198,8 +198,8 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
       {progress.boughtBefore > 0 && (
         <div className="note">
           <span>
-            {formatNumber(progress.boughtBefore)} customer di daftar ternyata sudah beli lagi sebelum kampanye mulai ({formatDate(campaign.mulai)}),
-            jadi tidak perlu di-treatment. Mereka dikeluarkan dari daftar &quot;Belum closing&quot; dan dari target.{' '}
+            {formatNumber(progress.boughtBefore)} customer di daftar ternyata sudah beli lagi sebelum kampanye mulai ({formatDate(campaign.mulai)})
+            atau membeli produk lain selama kampanye, jadi tidak perlu di-treatment / di-blast. Mereka dikeluarkan dari daftar &quot;Belum closing&quot; dan dari target.{' '}
             <Link className="link" href={withParams(`/kampanye/${campaign.id}`, sp, { tab: 'sebelum', page: null })}>
               Lihat daftarnya →
             </Link>
@@ -330,7 +330,7 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
                 className={`btn-ghost${tab === 'sebelum' ? ' active' : ''}`}
                 href={withParams(`/kampanye/${campaign.id}`, sp, { tab: 'sebelum', page: null })}
               >
-                Sudah beli sebelum mulai ({formatNumber(progress.boughtBefore)})
+                Sudah beli lagi ({formatNumber(progress.boughtBefore)})
               </Link>
             )}
           </div>
@@ -355,7 +355,7 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
               : tab === 'valid'
                 ? 'closing yang sudah dicocokkan & valid'
                 : tab === 'sebelum'
-                ? 'sudah beli lagi sebelum kampanye mulai (tidak perlu di-treatment), terbaru di atas'
+                ? 'sudah beli lagi sebelum kampanye mulai / beli produk lain selama kampanye (tidak perlu di-treatment), terbaru di atas'
                 : 'belum closing, urut total belanja terbesar'}
           </span>
           {isAdmin && tab === 'closing' && (
