@@ -193,6 +193,20 @@ export async function createCampaign(ds: Dataset, input: CampaignInput, by: stri
   return result.insertId;
 }
 
+/** Ubah isian kampanye (dari tabel isian). Daftar customer tidak ikut berubah; panggil resnapshotCampaign bila segmen / produk diganti. */
+export async function updateCampaign(id: number, input: CampaignInput): Promise<void> {
+  await ensureTables();
+  await pool.query(`UPDATE ${CAMPAIGN_TABLE} SET nama = ?, segmen = ?, produk = ?, mulai = ?, selesai = ?, target_cr = ? WHERE id = ?`, [
+    input.nama,
+    input.segment,
+    input.produk,
+    input.mulai,
+    input.selesai,
+    input.targetCr,
+    id,
+  ]);
+}
+
 /** Ambil ulang daftar customer dari data terbaru (hanya masuk akal sebelum kampanye dimulai). */
 export async function resnapshotCampaign(ds: Dataset, campaign: Campaign) {
   const members = snapshotMembers(ds, campaign.segment, campaign.produk);

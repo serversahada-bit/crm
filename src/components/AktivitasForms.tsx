@@ -1,20 +1,23 @@
 'use client';
 
-import { Fragment, useActionState, useState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Download, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { deleteAktivitasAction, importAktivitasSheet, saveAktivitas } from '@/app/(crm)/aktivitas/actions';
+import { AlertCircle, Check, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Search, Trash2, Upload } from 'lucide-react';
+import { deleteAktivitasRow, importAktivitasSheet, saveAktivitasRow } from '@/app/(crm)/aktivitas/actions';
 import {
   AKTIVITAS_STATUSES,
   AKTIVITAS_TONE,
   AktivitasRecord,
   AktivitasStatus,
   dotTime,
+  parseStatus,
+  parseTime,
   POSISI_SUGGESTIONS,
   splitLinks,
 } from '@/lib/aktivitasForm';
-import type { FormState } from '@/lib/userForm';
+import { splitSheetLine } from '@/lib/promoForm';
 import { formatDate, formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
@@ -25,82 +28,388 @@ type Filter<T extends string> = 'all' | T;
 const cell = (n: number) => (n ? formatNumber(n) : <span className="muted-small">-</span>);
 const jam = (mulai: string, selesai: string) => (mulai || selesai ? `${dotTime(mulai) || '?'} - ${dotTime(selesai) || '?'}` : '');
 
-/** Remarks/feedback: teks biasa, link ditampilkan sebagai tautan pendek. */
-function LinkedText({ text }: { text: string }) {
-  if (!text) return <span className="muted-small">-</span>;
-  return (
-    <>
-      {splitLinks(text).map((p, i) =>
-        p.href ? (
-          <a key={i} className="link" href={p.href} target="_blank" rel="noreferrer" title={p.href}>
-            {linkLabel(p.href)}
-          </a>
-        ) : (
-          <Fragment key={i}>{p.text}</Fragment>
-        ),
-      )}
-    </>
-  );
+// ================= Tabel isian (seperti spreadsheet) =================
+
+type Col = 'nama' | 'posisi' | 'aktivitas' | 'status' | 'mulai' | 'selesai' | 'remarks' | 'feedback';
+
+/** Urutan kolom sama dengan sheet lama (NAME ... FEEDBACK), jadi hasil copy dari Google Sheet bisa langsung ditempel. */
+const COLUMNS: { key: Col; label: string; className: string; placeholder?: string }[] = [
+  { key: 'nama', label: 'Nama', className: 'col-nama' },
+  { key: 'posisi', label: 'Posisi', className: 'col-posisi' },
+  { key: 'aktivitas', label: 'Aktivitas', className: 'col-aktivitas', placeholder: 'Ketik aktivitas...' },
+  { key: 'status', label: 'Status', className: 'col-status' },
+  { key: 'mulai', label: 'Mulai', className: 'col-jam', placeholder: '08.00' },
+  { key: 'selesai', label: 'Selesai', className: 'col-jam', placeholder: '10.00' },
+  { key: 'remarks', label: 'Remarks (link / catatan)', className: 'col-remarks' },
+  { key: 'feedback', label: 'Feedback', className: 'col-feedback' },
+];
+const TEXTAREA_COLS: Col[] = ['aktivitas', 'remarks', 'feedback'];
+const BLANK_ROWS = 3;
+
+type RowState = 'idle' | 'dirty' | 'saving' | 'error';
+
+interface GridRow {
+  key: string;
+  id: number | null;
+  nama: string;
+  posisi: string;
+  aktivitas: string;
+  status: AktivitasStatus;
+  mulai: string; // seperti yang diketik, mis. "08.00"
+  selesai: string;
+  remarks: string;
+  feedback: string;
+  state: RowState;
+  error: string;
+  by: string;
+  at: string;
 }
 
-function linkLabel(href: string): string {
-  if (/docs\.google\.com\/spreadsheets/.test(href)) return 'Google Sheet ↗';
-  if (/docs\.google\.com\/document/.test(href)) return 'Google Doc ↗';
-  if (/docs\.google\.com\/presentation/.test(href)) return 'Google Slides ↗';
-  if (/drive\.google\.com/.test(href)) return 'Google Drive ↗';
-  try {
-    return `${new URL(href).hostname} ↗`;
-  } catch {
-    return 'link ↗';
-  }
+let keySeq = 0;
+const newKey = () => `r${Date.now().toString(36)}${(keySeq++).toString(36)}`;
+
+function fromRecord(r: AktivitasRecord): GridRow {
+  return {
+    key: `id${r.id}`,
+    id: r.id,
+    nama: r.nama,
+    posisi: r.posisi,
+    aktivitas: r.aktivitas,
+    status: r.status,
+    mulai: dotTime(r.mulai),
+    selesai: dotTime(r.selesai),
+    remarks: r.remarks,
+    feedback: r.feedback,
+    state: 'idle',
+    error: '',
+    by: r.by,
+    at: r.at,
+  };
 }
 
-/** Halaman CRUD daily activity satu tanggal: rekap per orang, daftar yang belum mengisi, tabel aktivitas, popup tambah/edit, impor. */
+function blankRow(): GridRow {
+  return {
+    key: newKey(),
+    id: null,
+    nama: '',
+    posisi: '',
+    aktivitas: '',
+    status: 'Done',
+    mulai: '',
+    selesai: '',
+    remarks: '',
+    feedback: '',
+    state: 'idle',
+    error: '',
+    by: '',
+    at: '',
+  };
+}
+
+/** Baris kosong = belum disimpan dan belum ada aktivitas/remarks/feedback (nama, posisi, status, jam saja tidak dihitung). */
+const isBlank = (r: GridRow) => !r.id && !r.aktivitas.trim() && !r.remarks.trim() && !r.feedback.trim();
+
+/** Pastikan selalu ada beberapa baris kosong di bawah untuk diisi. */
+function withBlanks(rows: GridRow[]): GridRow[] {
+  let trailing = 0;
+  for (let i = rows.length - 1; i >= 0 && isBlank(rows[i]); i--) trailing++;
+  return trailing >= BLANK_ROWS ? rows : [...rows, ...Array.from({ length: BLANK_ROWS - trailing }, blankRow)];
+}
+
+const sameContent = (a: GridRow, b: GridRow) => COLUMNS.every((c) => a[c.key] === b[c.key]);
+
+/** Halaman daily activity satu tanggal: rekap per orang, daftar yang belum mengisi, tabel isian langsung, impor. */
 export function AktivitasManager({
   tanggal,
   prevDay,
   nextDay,
   records,
   people,
+  names,
+  myName,
+  view,
+  initialNama = 'all',
+  exportQuery,
+  rangeLabel,
 }: {
   tanggal: string;
   prevDay: string;
   nextDay: string;
   records: AktivitasRecord[];
   people: Person[];
+  names: string[];
+  myName: string;
+  view: 'input' | 'rekap'; // sub menu: tabel isian, atau rekap per orang
+  initialNama?: string;
+  exportQuery: string; // rentang untuk tombol Export
+  rangeLabel?: string; // judul rekap bila memakai rentang tanggal
 }) {
-  const [nama, setNama] = useState('all');
+  const [nama, setNama] = useState(initialNama);
   const [status, setStatus] = useState<Filter<AktivitasStatus>>('all');
   const [query, setQuery] = useState('');
-  const [editor, setEditor] = useState<{ record: AktivitasRecord | null; nama: string; key: number } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [flash, setFlash] = useState('');
 
+  const [rows, setRowsState] = useState<GridRow[]>(() => withBlanks(records.map(fromRecord)));
+  const rowsRef = useRef(rows);
+  const setRows = (next: GridRow[]) => {
+    rowsRef.current = withBlanks(next);
+    setRowsState(rowsRef.current);
+  };
+  const patch = (key: string, p: Partial<GridRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
+
+  const inflight = useRef(new Set<string>());
+  const again = useRef(new Set<string>());
+  const deleted = useRef(new Set<number>());
+  const gridRef = useRef<HTMLTableSectionElement>(null);
+  const focusValue = useRef('');
+
+  // Data terbaru dari server (setelah simpan / orang lain mengubah): baris yang sedang tidak diedit ikut diperbarui.
+  useEffect(() => {
+    const server = new Map(records.map((r) => [r.id, r]));
+    const local = new Set<number>();
+    const merged: GridRow[] = [];
+    for (const row of rowsRef.current) {
+      if (row.id === null) {
+        merged.push(row);
+        continue;
+      }
+      local.add(row.id);
+      const rec = server.get(row.id);
+      if (row.state !== 'idle') merged.push(row);
+      else if (rec) merged.push({ ...fromRecord(rec), key: row.key });
+      // idle & tidak ada di server = dihapus orang lain
+    }
+    const added = records.filter((r) => !local.has(r.id) && !deleted.current.has(r.id)).map(fromRecord);
+    if (added.length) {
+      const firstBlank = merged.findIndex((r) => r.id === null && isBlank(r));
+      merged.splice(firstBlank === -1 ? merged.length : firstBlank, 0, ...added);
+    }
+    rowsRef.current = withBlanks(merged);
+    setRowsState(rowsRef.current);
+  }, [records]);
+
+  // Peringatan bila menutup halaman saat masih ada yang belum tersimpan.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (rowsRef.current.some((r) => r.state === 'dirty' || r.state === 'saving')) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  const posisiOf = (n: string) => people.find((p) => p.nama === n.trim().toUpperCase())?.posisi ?? '';
+  const defaultNama = nama !== 'all' ? nama : myName;
+
+  /** Isian otomatis saat baris kosong mulai diisi: nama (filter / akun sendiri), posisi, dan jam mulai = jam selesai terakhir orang itu. */
+  function prefill(row: GridRow): Partial<GridRow> {
+    const n = row.nama.trim() || defaultNama;
+    const p: Partial<GridRow> = {};
+    if (!row.nama.trim() && n) p.nama = n;
+    if (!row.posisi.trim()) {
+      const same = rowsRef.current.filter((r) => r.nama === n && r.posisi).pop();
+      p.posisi = same?.posisi || posisiOf(n);
+    }
+    return p;
+  }
+
+  function lastSelesai(n: string, exceptKey: string): string {
+    const ends = rowsRef.current
+      .filter((r) => r.key !== exceptKey && r.nama === n && parseTime(r.selesai))
+      .map((r) => parseTime(r.selesai))
+      .sort();
+    return ends.length ? dotTime(ends[ends.length - 1]) : '';
+  }
+
+  function edit(key: string, col: Col, value: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row) return;
+    let next: GridRow = { ...row, [col]: value, state: 'dirty', error: '' };
+    if (isBlank(row) && !isBlank(next)) {
+      next = { ...next, ...prefill(next) };
+      if (!next.mulai && col !== 'mulai') next.mulai = lastSelesai(next.nama, key);
+    }
+    if (col === 'nama' && !row.posisi) next.posisi = posisiOf(value);
+    if (isBlank(next) && !next.id) next.state = 'idle';
+    patch(key, next);
+  }
+
+  async function save(key: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row || row.state !== 'dirty') return;
+    if (inflight.current.has(key)) {
+      again.current.add(key);
+      return;
+    }
+    const nm = row.nama.trim();
+    const akt = row.aktivitas.trim();
+    if (!row.id && (!nm || !akt)) {
+      // Baris baru belum lengkap: tunggu sampai Nama & Aktivitas terisi.
+      if (!isBlank(row)) patch(key, { error: !nm ? 'Isi Nama supaya baris ini tersimpan.' : 'Isi Aktivitas supaya baris ini tersimpan.' });
+      return;
+    }
+    const mulai = row.mulai.trim() ? parseTime(row.mulai) : '';
+    const selesai = row.selesai.trim() ? parseTime(row.selesai) : '';
+    if ((row.mulai.trim() && !mulai) || (row.selesai.trim() && !selesai)) {
+      patch(key, { state: 'error', error: 'Format jam tidak valid, contoh 08.00 atau 13.30.' });
+      return;
+    }
+    const sent = row;
+    inflight.current.add(key);
+    patch(key, { state: 'saving', error: '' });
+    let result: { id?: number; error?: string };
+    try {
+      result = await saveAktivitasRow({
+        id: row.id,
+        tanggal,
+        nama: nm,
+        posisi: row.posisi,
+        aktivitas: akt,
+        status: row.status,
+        mulai,
+        selesai,
+        remarks: row.remarks,
+        feedback: row.feedback,
+      });
+    } catch {
+      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+    }
+    inflight.current.delete(key);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return; // baris sudah dihapus
+    const changed = !sameContent(now, sent);
+    if (result.error) {
+      patch(key, { state: changed ? 'dirty' : 'error', error: result.error });
+    } else {
+      patch(key, {
+        id: result.id ?? now.id,
+        nama: changed ? now.nama : nm.toUpperCase(),
+        posisi: changed ? now.posisi : now.posisi.trim().toUpperCase(),
+        mulai: changed ? now.mulai : dotTime(mulai),
+        selesai: changed ? now.selesai : dotTime(selesai),
+        state: changed ? 'dirty' : 'idle',
+        error: '',
+      });
+    }
+    if (again.current.delete(key) || changed) void save(key);
+  }
+
+  async function remove(row: GridRow) {
+    if (row.id && !confirm(`Hapus aktivitas ${row.nama}: ${row.aktivitas.slice(0, 40)}?`)) return;
+    setRows(rowsRef.current.filter((r) => r.key !== row.key));
+    if (row.id) {
+      deleted.current.add(row.id);
+      try {
+        await deleteAktivitasRow(row.id);
+      } catch {
+        alert('Gagal menghapus. Muat ulang halaman lalu coba lagi.');
+      }
+    }
+  }
+
+  // ----- tampilan -----
   const q = query.trim().toLowerCase();
-  const scoped = records.filter((r) => (status === 'all' || r.status === status) && (!q || `${r.aktivitas} ${r.remarks} ${r.feedback}`.toLowerCase().includes(q)));
-  const shown = scoped.filter((r) => nama === 'all' || r.nama === nama);
+  const matches = (r: GridRow) => (status === 'all' || r.status === status) && (!q || `${r.aktivitas} ${r.remarks} ${r.feedback}`.toLowerCase().includes(q));
+  // Baris yang sedang diedit / belum tersimpan tetap tampil walau tidak cocok filter, supaya tidak hilang saat diketik.
+  const visible = rows.filter((r) => r.id === null || r.state !== 'idle' || (matches(r) && (nama === 'all' || r.nama === nama)));
 
-  const byName = new Map<string, AktivitasRecord[]>();
-  for (const r of scoped) byName.set(r.nama, [...(byName.get(r.nama) ?? []), r]);
-  const rekap = [...byName.entries()].map(([n, list]) => {
-    const count = Object.fromEntries(AKTIVITAS_STATUSES.map((s) => [s, list.filter((r) => r.status === s).length])) as Record<AktivitasStatus, number>;
-    const starts = list.map((r) => r.mulai).filter(Boolean).sort();
-    const ends = list.map((r) => r.selesai).filter(Boolean).sort();
-    return { nama: n, posisi: list.find((r) => r.posisi)?.posisi ?? '', total: list.length, count, jam: jam(starts[0] ?? '', ends[ends.length - 1] ?? '') };
-  });
-  const filled = new Set(records.map((r) => r.nama));
+  const saved = rows.filter((r) => r.id !== null && matches(r));
+  const byName = new Map<string, GridRow[]>();
+  for (const r of saved) byName.set(r.nama, [...(byName.get(r.nama) ?? []), r]);
+  const rekap = [...byName.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([n, list]) => {
+      const count = Object.fromEntries(AKTIVITAS_STATUSES.map((s) => [s, list.filter((r) => r.status === s).length])) as Record<AktivitasStatus, number>;
+      const starts = list.map((r) => parseTime(r.mulai)).filter(Boolean).sort();
+      const ends = list.map((r) => parseTime(r.selesai)).filter(Boolean).sort();
+      return { nama: n, posisi: list.find((r) => r.posisi)?.posisi ?? '', total: list.length, count, jam: jam(starts[0] ?? '', ends[ends.length - 1] ?? '') };
+    });
+  const filled = new Set(rows.filter((r) => r.id !== null).map((r) => r.nama));
   const missing = people.filter((p) => !filled.has(p.nama));
-  const names = [...new Set([...records.map((r) => r.nama), ...people.map((p) => p.nama)])].sort();
+  const nameOptions = [...new Set([...rows.filter((r) => r.id !== null).map((r) => r.nama), ...people.map((p) => p.nama), ...names])].sort();
+  const unsaved = rows.filter((r) => r.state === 'dirty' || r.state === 'saving').length;
+  const errors = rows.filter((r) => r.error).length;
 
-  const openEditor = (record: AktivitasRecord | null, forName = '') => {
-    setFlash('');
-    setEditor({ record, nama: forName, key: Date.now() });
+  const focusCell = (rowIdx: number, colIdx: number) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${rowIdx}-${colIdx}"]`);
+    el?.focus();
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select();
   };
 
-  return (
-    <>
-      <section className="table-card">
-        <div className="filter-bar boxed promo-toolbar">
+  function onKeyDown(e: KeyboardEvent<HTMLElement>, rowIdx: number, colIdx: number, key: string, col: Col) {
+    const isSelect = e.currentTarget instanceof HTMLSelectElement;
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      void save(key);
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowDown' && !isSelect) {
+      e.preventDefault();
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowUp' && !isSelect) {
+      e.preventDefault();
+      focusCell(rowIdx - 1, colIdx);
+    } else if (e.key === 'Escape') {
+      edit(key, col, focusValue.current);
+      (e.currentTarget as HTMLElement).blur();
+    }
+  }
+
+  /** Tempel beberapa sel sekaligus (copy dari Google Sheet / Excel): diisi mulai dari sel ini ke kanan & ke bawah. */
+  function onPaste(e: ClipboardEvent<HTMLElement>, rowIdx: number, colIdx: number) {
+    const text = e.clipboardData.getData('text/plain');
+    if (!text.includes('\t') && !text.includes('\n')) return; // satu sel: tempel biasa
+    e.preventDefault();
+    const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
+    const targetKeys = visible.map((r) => r.key);
+    let work = [...rowsRef.current];
+    const touched: string[] = [];
+    let carryNama = '';
+    let carryPosisi = '';
+    let lineNo = 0;
+    for (const line of lines) {
+      const cells = splitSheetLine(line).map((x) => x.trim());
+      const at = (k: Col) => {
+        const i = COLUMNS.findIndex((c) => c.key === k) - colIdx;
+        return i >= 0 && i < cells.length ? cells[i] : undefined;
+      };
+      if (/^(name|nama)$/i.test(at('nama') ?? '') || /^(activities|aktivitas)$/i.test(at('aktivitas') ?? '')) continue; // baris judul
+      if (!cells.some(Boolean)) continue;
+      const key = targetKeys[rowIdx + lineNo];
+      let current = key ? work.find((r) => r.key === key) : undefined;
+      if (!current) {
+        current = blankRow();
+        work.push(current);
+      }
+      const next: GridRow = { ...current, state: 'dirty', error: '' };
+      cells.forEach((value, j) => {
+        const col = COLUMNS[colIdx + j]?.key;
+        if (!col) return;
+        if (col === 'status') next.status = parseStatus(value) ?? next.status;
+        else if (col === 'mulai' || col === 'selesai') next[col] = parseTime(value) ? dotTime(parseTime(value)) : value;
+        else if (col === 'nama' || col === 'posisi') next[col] = value.toUpperCase();
+        else next[col] = value;
+      });
+      // Sel nama/posisi yang digabung di sheet tertempel kosong: ikut baris di atasnya.
+      if (at('nama') !== undefined) {
+        if (next.nama) carryNama = next.nama;
+        else next.nama = carryNama;
+      }
+      if (at('posisi') !== undefined) {
+        if (next.posisi) carryPosisi = next.posisi;
+        else next.posisi = carryPosisi || posisiOf(next.nama);
+      }
+      if (!isBlank(next)) Object.assign(next, prefill(next));
+      work = work.map((r) => (r.key === next.key ? next : r));
+      touched.push(next.key);
+      lineNo++;
+    }
+    rowsRef.current = work;
+    setRows(rowsRef.current);
+    for (const k of touched) void save(k);
+  }
+
+  const toolbar = (
+    <div className="filter-bar boxed promo-toolbar">
+          {view !== 'rekap' && (
           <Form action="" className="filter-bar">
             <label className="field">
               <span>Tanggal</span>
@@ -123,11 +432,12 @@ export function AktivitasManager({
               </div>
             </label>
           </Form>
+          )}
           <label className="field">
             <span>Nama</span>
             <select className="dropdown-select" value={nama} onChange={(e) => setNama(e.currentTarget.value)}>
               <option value="all">Semua orang</option>
-              {names.map((n) => (
+              {nameOptions.map((n) => (
                 <option key={n} value={n}>
                   {n}
                 </option>
@@ -153,29 +463,24 @@ export function AktivitasManager({
             </div>
           </label>
           <div className="promo-toolbar-actions">
-            <button type="button" className="btn-ghost" onClick={() => setImportOpen(true)}>
+            <button type="button" className="btn-ghost" onClick={() => setImportOpen(true)} title="Ganti aktivitas satu tanggal dengan data tempelan dari Google Sheet">
               <Upload size={15} /> Impor
             </button>
-            <a className="btn-ghost" href={`/api/export/aktivitas?bulan=${tanggal.slice(0, 7)}`} title="Export semua aktivitas bulan ini">
-              <Download size={15} /> Export Bulan Ini
+            <a className="btn-ghost" href={`/api/export/aktivitas?${exportQuery}`} title="Export aktivitas (rentang tanggal yang dipilih / bulan ini)">
+              <Download size={15} /> Export
             </a>
-            <button type="button" className="btn-primary-gradient" onClick={() => openEditor(null, nama === 'all' ? '' : nama)}>
-              <Plus size={15} /> Tambah Aktivitas
-            </button>
           </div>
         </div>
+  );
 
-        {flash && (
-          <div className="promo-flash">
-            <div className="form-msg ok" role="status">
-              {flash}
-            </div>
-          </div>
-        )}
-
+  return (
+    <>
+      {view === 'rekap' ? (
+        <section className="table-card">
+          {toolbar}
         <div className="table-toolbar">
           <span>
-            <strong>Rekap per orang · {formatDate(tanggal)}</strong> · klik nama untuk melihat aktivitasnya
+            <strong>Rekap per orang · {rangeLabel ?? formatDate(tanggal)}</strong> · klik nama untuk mengisi aktivitasnya
           </span>
         </div>
         <div className="table-wrapper">
@@ -204,9 +509,9 @@ export function AktivitasManager({
               {rekap.map((r) => (
                 <tr key={r.nama} className={nama === r.nama ? 'row-highlight' : undefined}>
                   <td>
-                    <button type="button" className="link strong" onClick={() => setNama(nama === r.nama ? 'all' : r.nama)}>
+                    <Link className="link strong" href={`/aktivitas/isi?tanggal=${tanggal}&nama=${encodeURIComponent(r.nama)}`}>
                       {r.nama}
-                    </button>
+                    </Link>
                   </td>
                   <td className="nowrap">{r.posisi || <span className="muted-small">-</span>}</td>
                   <td className="num strong">{r.total}</td>
@@ -225,19 +530,35 @@ export function AktivitasManager({
           <div className="aktivitas-missing">
             <span className="muted-small">Belum mengisi ({missing.length}):</span>
             {missing.map((p) => (
-              <button key={p.nama} type="button" className="pill tone-warning" onClick={() => openEditor(null, p.nama)} title={`Tambah aktivitas ${p.nama}`}>
+              <Link key={p.nama} className="pill tone-warning" href={`/aktivitas/isi?tanggal=${tanggal}&nama=${encodeURIComponent(p.nama)}`} title={`Isi aktivitas ${p.nama}`}>
                 {p.nama}
-              </button>
+              </Link>
             ))}
           </div>
         )}
-      </section>
-
+        </section>
+      ) : (
       <section className="table-card">
-        <div className="table-toolbar">
+        {toolbar}
+        <div className="table-toolbar sheet-toolbar">
           <span>
-            <strong>Aktivitas</strong>
-            {nama !== 'all' && ` · ${nama}`} · {shown.length} data
+            <strong>Aktivitas · {formatDate(tanggal)}</strong>
+            {nama !== 'all' && ` · ${nama}`} · langsung ketik di tabel, tersimpan otomatis
+          </span>
+          <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
+            {errors ? (
+              <>
+                <AlertCircle size={14} /> {errors} baris perlu dicek
+              </>
+            ) : unsaved ? (
+              <>
+                <Loader2 size={14} className="spin" /> Menyimpan...
+              </>
+            ) : (
+              <>
+                <Check size={14} /> Semua tersimpan
+              </>
+            )}
           </span>
           {nama !== 'all' && (
             <button type="button" className="link" onClick={() => setNama('all')}>
@@ -246,68 +567,106 @@ export function AktivitasManager({
           )}
         </div>
         <div className="table-wrapper">
-          <table className="data-table compact promo-table">
+          <table className="sheet-grid">
             <thead>
               <tr>
-                <th>Nama</th>
-                <th>Aktivitas</th>
-                <th>Status</th>
-                <th>Jam</th>
-                <th>Remarks</th>
-                <th>Feedback</th>
-                <th className="num">Aksi</th>
+                <th className="col-no">#</th>
+                {COLUMNS.map((c) => (
+                  <th key={c.key} className={c.className}>
+                    {c.label}
+                  </th>
+                ))}
+                <th className="col-aksi" aria-label="Aksi" />
               </tr>
             </thead>
-            <tbody>
-              {shown.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="empty">
-                    Belum ada aktivitas yang cocok. Klik <strong>Tambah Aktivitas</strong> atau <strong>Impor</strong>.
-                  </td>
-                </tr>
-              )}
-              {shown.map((r) => {
-                const label = `${r.nama}: ${r.aktivitas.slice(0, 40)}`;
+            <tbody ref={gridRef}>
+              {visible.map((row, rowIdx) => {
+                const blank = isBlank(row);
+                const sameAbove = rowIdx > 0 && visible[rowIdx - 1].nama === row.nama && !!row.nama;
+                const link = splitLinks(row.remarks).find((p) => p.href)?.href;
                 return (
-                  <tr key={r.id}>
-                    <td className="nowrap">
-                      <strong>{r.nama}</strong>
-                      {r.posisi && <div className="muted-small">{r.posisi}</div>}
+                  <tr key={row.key} className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : ''].filter(Boolean).join(' ') || undefined}>
+                    <td className="col-no">
+                      {row.state === 'saving' ? (
+                        <Loader2 size={13} className="spin" aria-label="Menyimpan" />
+                      ) : row.error ? (
+                        <span title={row.error} className="sheet-err">
+                          <AlertCircle size={14} aria-label={row.error} />
+                        </span>
+                      ) : row.state === 'dirty' ? (
+                        <span className="sheet-dot" title="Belum tersimpan" />
+                      ) : (
+                        <span title={row.by ? `Terakhir diubah ${row.by} ${row.at.slice(0, 16)}` : undefined}>{blank ? '' : rowIdx + 1}</span>
+                      )}
                     </td>
-                    <td className="respon-text">{r.aktivitas}</td>
-                    <td>
-                      <span className={`pill tone-${AKTIVITAS_TONE[r.status]}`}>{r.status}</span>
-                    </td>
-                    <td className="nowrap">{jam(r.mulai, r.selesai) || <span className="muted-small">-</span>}</td>
-                    <td className="respon-text">
-                      <LinkedText text={r.remarks} />
-                    </td>
-                    <td className="respon-text">
-                      <LinkedText text={r.feedback} />
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button
-                          type="button"
-                          className="icon-link"
-                          onClick={() => openEditor(r)}
-                          title={`Edit · terakhir diubah ${r.by || '-'} ${formatDate(r.at.slice(0, 10))} ${r.at.slice(11, 16)}`}
-                          aria-label={`Edit aktivitas ${label}`}
-                        >
-                          <Pencil size={15} />
+                    {COLUMNS.map((c, colIdx) => {
+                      const common = {
+                        'data-cell': `${rowIdx}-${colIdx}`,
+                        'aria-label': `${c.label} baris ${rowIdx + 1}`,
+                        onFocus: () => {
+                          focusValue.current = row[c.key];
+                        },
+                        onBlur: () => void save(row.key),
+                        onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, rowIdx, colIdx, row.key, c.key),
+                        onPaste: (e: ClipboardEvent<HTMLElement>) => onPaste(e, rowIdx, colIdx),
+                      };
+                      if (c.key === 'status')
+                        return (
+                          <td key={c.key} className={c.className}>
+                            <select
+                              {...common}
+                              className={`sheet-cell sheet-status tone-${AKTIVITAS_TONE[row.status]}`}
+                              value={row.status}
+                              onChange={(e) => {
+                                edit(row.key, 'status', e.currentTarget.value);
+                                if (!blank) void save(row.key);
+                              }}
+                            >
+                              {AKTIVITAS_STATUSES.map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        );
+                      const props = {
+                        ...common,
+                        className: `sheet-cell${(c.key === 'nama' || c.key === 'posisi') && sameAbove ? ' same-above' : ''}`,
+                        value: row[c.key],
+                        placeholder:
+                          c.key === 'nama' && blank && !row.nama ? defaultNama || 'NAMA' : blank || c.key === 'mulai' || c.key === 'selesai' ? c.placeholder : undefined,
+                        onChange: (e: { currentTarget: { value: string } }) =>
+                          edit(row.key, c.key, c.key === 'nama' || c.key === 'posisi' ? e.currentTarget.value.toUpperCase() : e.currentTarget.value),
+                        autoComplete: 'off',
+                        spellCheck: false,
+                      };
+                      return (
+                        <td key={c.key} className={c.className}>
+                          {TEXTAREA_COLS.includes(c.key) ? (
+                            <textarea {...props} rows={1} maxLength={c.key === 'remarks' ? 1000 : 500} />
+                          ) : (
+                            <input
+                              {...props}
+                              list={c.key === 'nama' ? 'aktivitas-nama' : c.key === 'posisi' ? 'aktivitas-posisi' : undefined}
+                              maxLength={c.key === 'nama' ? 100 : c.key === 'posisi' ? 50 : 5}
+                              inputMode={c.key === 'mulai' || c.key === 'selesai' ? 'decimal' : undefined}
+                            />
+                          )}
+                          {c.key === 'remarks' && link && (
+                            <a className="sheet-link" href={link} target="_blank" rel="noreferrer" title={link} tabIndex={-1}>
+                              <ExternalLink size={13} />
+                            </a>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="col-aksi">
+                      {!blank && (
+                        <button type="button" className="icon-link danger" title="Hapus baris" aria-label={`Hapus baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void remove(row)}>
+                          <Trash2 size={14} />
                         </button>
-                        <form
-                          action={deleteAktivitasAction}
-                          onSubmit={(e) => {
-                            if (!confirm(`Hapus aktivitas ${label}?`)) e.preventDefault();
-                          }}
-                        >
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="icon-link danger" title="Hapus" aria-label={`Hapus aktivitas ${label}`}>
-                            <Trash2 size={15} />
-                          </button>
-                        </form>
-                      </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -315,171 +674,40 @@ export function AktivitasManager({
             </tbody>
           </table>
         </div>
-      </section>
-
-      <Modal open={!!editor} onClose={() => setEditor(null)} title={editor?.record ? 'Edit Aktivitas' : 'Tambah Aktivitas'}>
-        {editor && (
-          <AktivitasForm
-            key={editor.key}
-            record={editor.record}
-            defaults={{ tanggal, nama: editor.nama }}
-            people={people}
-            onCancel={() => setEditor(null)}
-            onSaved={(msg) => {
-              setEditor(null);
-              setFlash(msg);
-            }}
-          />
+        {rows.some((r) => r.error) && (
+          <div className="sheet-errors">
+            {visible
+              .map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.error)
+              .map(({ r, i }) => (
+                <div key={r.key} className="form-msg error">
+                  Baris {i + 1}: {r.error}
+                </div>
+              ))}
+          </div>
         )}
-      </Modal>
+        <p className="sheet-help muted-small">
+          Ketik langsung di sel. Baris tersimpan otomatis begitu Nama & Aktivitas terisi. <kbd>Enter</kbd> / <kbd>↓</kbd> pindah ke bawah, <kbd>Tab</kbd> ke
+          kanan, <kbd>Esc</kbd> batalkan isian sel. Jam boleh ditulis 08.00, 8:00, atau 0800. Bisa juga copy beberapa baris dari Google Sheet / Excel lalu
+          tempel (Ctrl+V) di sel Nama.
+        </p>
+        <datalist id="aktivitas-nama">
+          {nameOptions.map((n) => (
+            <option key={n} value={n} />
+          ))}
+        </datalist>
+        <datalist id="aktivitas-posisi">
+          {POSISI_SUGGESTIONS.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+      </section>
+      )}
+
       <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Impor dari Google Sheet">
         {importOpen && <ImportAktivitasForm tanggal={tanggal} />}
       </Modal>
     </>
-  );
-}
-
-interface Sticky {
-  tanggal: string;
-  nama: string;
-  posisi: string;
-  mulai: string;
-}
-
-/** Isian satu aktivitas. "Simpan & tambah lagi" tetap memakai tanggal, nama & posisi; jam mulai diisi jam selesai sebelumnya. */
-function AktivitasForm({
-  record,
-  defaults,
-  people,
-  onCancel,
-  onSaved,
-}: {
-  record: AktivitasRecord | null;
-  defaults: { tanggal: string; nama: string };
-  people: Person[];
-  onCancel: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const posisiOf = (n: string) => people.find((p) => p.nama === n.trim().toUpperCase())?.posisi ?? '';
-  const [sticky, setSticky] = useState<Sticky>(() =>
-    record
-      ? { tanggal: record.tanggal, nama: record.nama, posisi: record.posisi, mulai: record.mulai }
-      : { tanggal: defaults.tanggal, nama: defaults.nama, posisi: posisiOf(defaults.nama), mulai: '' },
-  );
-  const [posisi, setPosisi] = useState(sticky.posisi);
-  const [round, setRound] = useState(0); // naik setiap "tambah lagi" supaya isian lain kosong kembali
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const result = await saveAktivitas(prev, fd);
-    if (!result?.ok) return result;
-    if (fd.get('lanjut') !== '1') {
-      onSaved(result.ok);
-      return result;
-    }
-    const text = (name: string) => String(fd.get(name) ?? '');
-    setSticky({ tanggal: text('tanggal'), nama: text('nama'), posisi: text('posisi'), mulai: text('selesai') });
-    setRound((r) => r + 1);
-    return { ok: `${result.ok} Silakan isi aktivitas berikutnya.` };
-  }, undefined);
-
-  return (
-    <form action={action} className="auth-form">
-      {record && <input type="hidden" name="id" value={record.id} />}
-      <Fragment key={round}>
-        <div className="form-row">
-          <label className="field">
-            <span>Tanggal</span>
-            <input className="input-text" type="date" name="tanggal" defaultValue={sticky.tanggal} required />
-          </label>
-          <label className="field">
-            <span>Nama</span>
-            <input
-              className="input-text"
-              name="nama"
-              list="aktivitas-nama"
-              defaultValue={sticky.nama}
-              placeholder="mis. AYU"
-              autoComplete="off"
-              maxLength={100}
-              required
-              onChange={(e) => {
-                const p = posisiOf(e.currentTarget.value);
-                if (p) setPosisi(p);
-              }}
-            />
-            <datalist id="aktivitas-nama">
-              {people.map((p) => (
-                <option key={p.nama} value={p.nama} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <div className="form-row">
-          <label className="field">
-            <span>Posisi</span>
-            <input
-              className="input-text"
-              name="posisi"
-              list="aktivitas-posisi"
-              value={posisi}
-              onChange={(e) => setPosisi(e.currentTarget.value)}
-              placeholder="mis. KOOR CRM"
-              autoComplete="off"
-              maxLength={50}
-            />
-            <datalist id="aktivitas-posisi">
-              {POSISI_SUGGESTIONS.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-          </label>
-          <label className="field">
-            <span>Status</span>
-            <select className="dropdown-select" name="status" defaultValue={record?.status ?? 'Done'}>
-              {AKTIVITAS_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <label className="field">
-          <span>Aktivitas</span>
-          <textarea className="input-text" name="aktivitas" rows={2} maxLength={500} defaultValue={record?.aktivitas ?? ''} placeholder="mis. Evaluasi capaian tim" required />
-        </label>
-        <div className="form-row">
-          <label className="field">
-            <span>Jam Mulai</span>
-            <input className="input-text" type="time" name="mulai" defaultValue={record?.mulai ?? sticky.mulai} />
-          </label>
-          <label className="field">
-            <span>Jam Selesai</span>
-            <input className="input-text" type="time" name="selesai" defaultValue={record?.selesai ?? ''} />
-          </label>
-        </div>
-        <label className="field">
-          <span>Remarks (link hasil pekerjaan / catatan)</span>
-          <textarea className="input-text" name="remarks" rows={2} maxLength={1000} defaultValue={record?.remarks ?? ''} placeholder="https://docs.google.com/... atau catatan" />
-        </label>
-        <label className="field">
-          <span>Feedback (opsional)</span>
-          <textarea className="input-text" name="feedback" rows={2} maxLength={500} defaultValue={record?.feedback ?? ''} />
-        </label>
-      </Fragment>
-
-      <FormMessage state={state} />
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          Batal
-        </button>
-        {!record && (
-          <button type="submit" name="lanjut" value="1" className="btn-ghost">
-            Simpan & tambah lagi
-          </button>
-        )}
-        <SubmitButton pending="Menyimpan...">{record ? 'Simpan perubahan' : 'Simpan'}</SubmitButton>
-      </div>
-    </form>
   );
 }
 

@@ -73,6 +73,13 @@ export async function createMatriks(rows: MatriksInput[], by: string): Promise<v
   await pool.query(`INSERT INTO ${MATRIKS_TABLE} (${COLS}) VALUES ?`, [rows.map((r) => values(r, by))]);
 }
 
+/** Tambah satu poin dari tabel isian, mengembalikan id-nya. */
+export async function createOneMatriks(row: MatriksInput, by: string): Promise<number> {
+  await ensureTable();
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${MATRIKS_TABLE} (${COLS}) VALUES (?)`, [values(row, by)]);
+  return res.insertId;
+}
+
 /** Nomor urut berikutnya untuk divisi di bulan itu. */
 export async function nextUrutan(bulan: string, divisi: Divisi): Promise<number> {
   await ensureTable();

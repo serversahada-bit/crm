@@ -85,10 +85,12 @@ export async function listPeople(sinceDays = 30): Promise<{ nama: string; posisi
 const COLS = 'tanggal, nama, posisi, aktivitas, status, mulai, selesai, remarks, feedback, diubah_oleh';
 const values = (r: AktivitasInput, by: string) => [r.tanggal, r.nama, r.posisi, r.aktivitas, r.status, r.mulai || null, r.selesai || null, r.remarks, r.feedback, by];
 
-export async function createAktivitas(rows: AktivitasInput[], by: string): Promise<void> {
-  if (!rows.length) return;
+/** Mengembalikan id baris pertama yang ditambahkan (0 bila kosong). */
+export async function createAktivitas(rows: AktivitasInput[], by: string): Promise<number> {
+  if (!rows.length) return 0;
   await ensureTable();
-  await pool.query(`INSERT INTO ${AKTIVITAS_TABLE} (${COLS}) VALUES ?`, [rows.map((r) => values(r, by))]);
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${AKTIVITAS_TABLE} (${COLS}) VALUES ?`, [rows.map((r) => values(r, by))]);
+  return res.insertId;
 }
 
 /** Impor satu tanggal: aktivitas lama milik nama-nama di `rows` pada tanggal itu diganti (impor ulang tidak dobel). */

@@ -12,6 +12,7 @@ import { SEGMENT_BY_ID } from '@/lib/rfm';
 import { Card, Kpi, LoadingBlock, SegmentBadge, StatusBadge } from '@/components/ui';
 import { formatDate, formatDays, formatNumber, formatPhone, formatRupiah } from '@/utils/formatters';
 import { assignCrm } from '../../pembagian/actions';
+import { isAdminRole } from '@/lib/roles';
 
 export default function CustomerDetailPage({
   params,
@@ -51,7 +52,7 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
   const segment = SEGMENT_BY_ID[c.segment];
   const nextRo = c.avgInterval ?? 30;
   const assignment = ds.assignments.get(phone);
-  const isAdmin = (await getCurrentUser())?.role === 'admin';
+  const isAdmin = isAdminRole((await getCurrentUser())?.role);
   const crmNames = isAdmin ? crmOptions(all, (await listTeam()).map((m) => m.nama)) : [];
   const sourceLabel = CUSTOMER_SOURCES.find((s) => s.value === c.source)?.label;
 

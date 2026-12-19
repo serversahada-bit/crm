@@ -4,7 +4,9 @@ import { pool } from './db';
 /** Nama tabel akun login CRM di database dataslu. */
 export const USER_TABLE = 'login_crm';
 
-export type Role = 'admin' | 'cs';
+import type { Role } from './roles';
+
+export type { Role };
 
 export interface UserRecord {
   id: number;
@@ -29,7 +31,7 @@ function ensureTable(): Promise<void> {
          username VARCHAR(50) NOT NULL,
          nama VARCHAR(100) NOT NULL,
          password_hash VARCHAR(255) NOT NULL,
-         role ENUM('admin', 'cs') NOT NULL DEFAULT 'cs',
+         role ENUM('superadmin', 'admin', 'cs') NOT NULL DEFAULT 'cs',
          nama_cs VARCHAR(100) NULL COMMENT 'nama CS di data_transaksi.cs, untuk filter per CS',
          aktif TINYINT(1) NOT NULL DEFAULT 1,
          last_login DATETIME NULL,
@@ -38,7 +40,13 @@ function ensureTable(): Promise<void> {
          UNIQUE KEY uq_${USER_TABLE}_username (username)
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`,
     )
-    .then(() => undefined)
+    .then(async () => {
+      // Tabel lama belum mengenal peran superadmin.
+      const [cols] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${USER_TABLE} LIKE 'role'`);
+      if (cols[0] && !String(cols[0].Type).includes('superadmin')) {
+        await pool.query(`ALTER TABLE ${USER_TABLE} MODIFY role ENUM('superadmin', 'admin', 'cs') NOT NULL DEFAULT 'cs'`);
+      }
+    })
     .catch((err) => {
       tableReady.loginTable = undefined;
       throw err;
@@ -86,7 +94,7 @@ export async function listUsers(): Promise<UserRecord[]> {
 
 export async function countActiveAdmins(): Promise<number> {
   await ensureTable();
-  const [[row]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ${USER_TABLE} WHERE role = 'admin' AND aktif = 1`);
+  const [[row]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM ${USER_TABLE} WHERE role IN ('superadmin', 'admin') AND aktif = 1`);
   return row.n;
 }
 

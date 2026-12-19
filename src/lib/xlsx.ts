@@ -219,6 +219,12 @@ export async function buildXlsxBook(sheets: XlsxSheet[]): Promise<Buffer> {
   return zip(entries);
 }
 
+/** Arsip ZIP dari beberapa file teks (dipakai juga untuk file Word .docx). */
+export async function buildZip(files: [string, string][]): Promise<Buffer> {
+  const entries = await Promise.all(files.map(([name, text]) => deflateEntry(name, [Buffer.from(text)])));
+  return zip(entries);
+}
+
 /** File .xlsx berisi satu sheet. */
 export function buildXlsx(sheetName: string, columns: XlsxColumn[], rows: XlsxCell[][]): Promise<Buffer> {
   return buildXlsxBook([{ name: sheetName, columns, rows }]);

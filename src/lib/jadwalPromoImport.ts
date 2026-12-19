@@ -1,5 +1,5 @@
 // Upload jadwal promo dari file Excel / CSV. Kolom dikenali dari judulnya (urutan bebas), sama dengan file Export / template.
-import { JadwalPromoInput, JP_PRODUCTS, JpProduct, VALUE_CREATION } from './jadwalPromoForm';
+import { JadwalPromoInput, parseProducts, VALUE_CREATION } from './jadwalPromoForm';
 import { parseMoney, parseSheetDate } from './promoForm';
 import { excelDate } from './xlsxRead';
 
@@ -40,27 +40,6 @@ export const TEMPLATE_HEADERS = [
 ] as const;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-
-/** "Gamamilk Premium", "GMP", "premium" -> GMP; "Semua" / "All" -> semua produk Gamamilk. Bisa beberapa dipisah koma / "&". */
-export function parseProducts(raw: string): JpProduct[] {
-  const out = new Set<JpProduct>();
-  for (const part of raw.split(/[,;/&+]|\bdan\b/i)) {
-    const s = norm(part);
-    if (!s) continue;
-    if (/^(semua|all)/.test(s)) ['GM', 'GMP', 'GMPLUS', 'SEREAL'].forEach((c) => out.add(c as JpProduct));
-    else if (/premium|^gmp$/.test(s)) out.add('GMP');
-    else if (/plus/.test(s)) out.add('GMPLUS');
-    else if (/sereal|cereal/.test(s)) out.add('SEREAL');
-    else if (/nait/.test(s)) out.add('GNAIT');
-    else if (/pheno/.test(s)) out.add('PHENO');
-    else if (/gamamilk|reguler|^gm$/.test(s)) out.add('GM');
-    else {
-      const exact = JP_PRODUCTS.find((p) => norm(p.code) === s || norm(p.label) === s);
-      if (exact) out.add(exact.code);
-    }
-  }
-  return [...out];
-}
 
 function parseTanggal(raw: string, fallbackMonth: string): { tanggal: string; allDay: boolean } | null {
   const s = raw.trim();

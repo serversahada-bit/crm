@@ -101,3 +101,31 @@ export async function saveTeamTargetsAction(_prev: FormState, fd: FormData): Pro
   refresh();
   return { ok: `Target ${bulanLabel(bulan)} ${tahun} tersimpan untuk ${rows.map((r) => r.cs).join(', ')}.` };
 }
+
+/** Simpan target satu CS (satu baris tabel target). Kosong = target dihapus; capaian tetap dihitung otomatis. */
+export async function saveTeamTargetRow(tahun: number, bulan: number, csRaw: string, alamat: string, box: string): Promise<{ error?: string }> {
+  const me = await requireUser();
+  if (!Number.isInteger(tahun) || tahun < 2020 || tahun > 2100) return { error: 'Tahun tidak valid.' };
+  if (!Number.isInteger(bulan) || bulan < 1 || bulan > 12) return { error: 'Bulan tidak valid.' };
+  const cs = csRaw.replace(/\s+/g, ' ').toUpperCase().slice(0, 100);
+  if (!cs) return { error: 'CS tidak valid.' };
+  const fd = new FormData();
+  fd.set('alamat', alamat);
+  fd.set('box', box);
+  const row: PertumbuhanInput = {
+    tahun,
+    bulan,
+    cs,
+    targetAlamat: intField(fd, 'alamat'),
+    targetBox: intField(fd, 'box'),
+    capaianAlamat: null,
+    capaianBox: null,
+    crRo0: null,
+    crRo1: null,
+    upselling: null,
+    catatan: '',
+  };
+  await upsertPertumbuhan([row], me.username);
+  refresh();
+  return {};
+}

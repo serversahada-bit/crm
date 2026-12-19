@@ -118,6 +118,38 @@ export async function replaceDay(tanggal: string, rows: NomorInput[], by: string
   }
 }
 
+const isDup = (err: unknown) => (err as { code?: string })?.code === 'ER_DUP_ENTRY';
+
+/** Tambah satu baris dari tabel isian; 'duplikat' bila tanggal + nomor sudah ada. */
+export async function insertNomor(r: NomorInput, by: string): Promise<number | 'duplikat'> {
+  await ensureTable();
+  try {
+    const [res] = await pool.query<ResultSetHeader>(
+      `INSERT INTO ${NOMOR_TABLE} (tanggal, nomor, cs, status, metode, jenis_data, produk, jumlah, catatan, diubah_oleh) VALUES (?)`,
+      [rowValues(r, by)],
+    );
+    return res.insertId;
+  } catch (err) {
+    if (isDup(err)) return 'duplikat';
+    throw err;
+  }
+}
+
+/** Ubah satu baris (termasuk pindah tanggal / nomor). */
+export async function updateNomor(id: number, r: NomorInput, by: string): Promise<'ok' | 'duplikat' | 'hilang'> {
+  await ensureTable();
+  try {
+    const [res] = await pool.query<ResultSetHeader>(
+      `UPDATE ${NOMOR_TABLE} SET tanggal = ?, nomor = ?, cs = ?, status = ?, metode = ?, jenis_data = ?, produk = ?, jumlah = ?, catatan = ?, diubah_oleh = ? WHERE id = ?`,
+      [...rowValues(r, by), id],
+    );
+    return res.affectedRows > 0 ? 'ok' : 'hilang';
+  } catch (err) {
+    if (isDup(err)) return 'duplikat';
+    throw err;
+  }
+}
+
 export async function deleteNomorRow(id: number): Promise<boolean> {
   await ensureTable();
   const [res] = await pool.query<ResultSetHeader>(`DELETE FROM ${NOMOR_TABLE} WHERE id = ?`, [id]);

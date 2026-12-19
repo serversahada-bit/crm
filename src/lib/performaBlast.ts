@@ -87,6 +87,21 @@ export async function upsertPerforma(rows: PerformaInput[], by: string): Promise
   await pool.query(UPSERT, [rows.map((r) => [r.tanggal, r.produk, ...KEYS.map((k) => r.values[k]), r.catatan, by])]);
 }
 
+/** Tambah satu baris dari tabel isian; 'duplikat' bila tanggal + produk sudah ada. */
+export async function insertPerforma(input: PerformaInput, by: string): Promise<number | 'duplikat'> {
+  await ensureTable();
+  try {
+    const [res] = await pool.query<ResultSetHeader>(
+      `INSERT INTO ${PB_TABLE} (tanggal, produk, ${KEYS.map((k) => COLUMN[k]).join(', ')}, catatan, diubah_oleh) VALUES (?)`,
+      [[input.tanggal, input.produk, ...KEYS.map((k) => input.values[k]), input.catatan, by]],
+    );
+    return res.insertId;
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'ER_DUP_ENTRY') return 'duplikat';
+    throw err;
+  }
+}
+
 /** Ubah satu baris (termasuk pindah tanggal/produk). 'duplikat' bila bentrok dengan baris lain, 'hilang' bila sudah dihapus. */
 export async function updatePerforma(id: number, input: PerformaInput, by: string): Promise<'ok' | 'duplikat' | 'hilang'> {
   await ensureTable();

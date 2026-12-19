@@ -3,7 +3,8 @@
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
 import { isJpProduct, jpProductLabel } from '@/lib/jadwalPromoForm';
-import { deletePerforma, updatePerforma, upsertPerforma } from '@/lib/performaBlast';
+import { deletePerforma, insertPerforma, updatePerforma, upsertPerforma } from '@/lib/performaBlast';
+import { toFormData } from '@/lib/sheetCells';
 import { emptyBlastValues, parsePerformaSheet, RESULT_FIELDS, SPEND_FIELDS } from '@/lib/performaBlastForm';
 import { DATE_RE, parseMoney } from '@/lib/promoForm';
 import { field, FormState } from '@/lib/userForm';
@@ -11,9 +12,10 @@ import { formatDate } from '@/utils/formatters';
 
 // Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
 
-/** Tambah (tanpa id; tanggal + produk yang sudah ada ditimpa) atau ubah (dengan id). */
-export async function savePerforma(_prev: FormState, fd: FormData): Promise<FormState> {
+/** Simpan satu baris tabel performa blast: tambah (id null) atau ubah. Isian memakai nama field form lama. */
+export async function savePerformaRow(id: number | null, row: Record<string, string>): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
+  const fd = toFormData(row);
   const tanggal = field(fd, 'tanggal');
   if (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31') return { error: 'Tanggal wajib diisi.' };
   const produk = field(fd, 'produk');
@@ -23,21 +25,22 @@ export async function savePerforma(_prev: FormState, fd: FormData): Promise<Form
   if (Object.values(values).every((v) => v === 0)) return { error: 'Semua angka masih 0. Isi minimal satu angka.' };
   const input = { tanggal, produk, values, catatan: field(fd, 'catatan').replace(/\s+/g, ' ').slice(0, 300) };
   const what = `${jpProductLabel(produk)} ${formatDate(tanggal)}`;
-  const id = Number(field(fd, 'id'));
-  if (Number.isInteger(id) && id > 0) {
+  if (id) {
     const result = await updatePerforma(id, input, me.username);
-    if (result === 'duplikat') return { error: `Data ${what} sudah ada. Edit baris tersebut di tabel.` };
-    if (result === 'hilang') return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  } else await upsertPerforma([input], me.username);
+    if (result === 'duplikat') return { error: `Data ${what} sudah ada di baris lain. Ubah baris tersebut.` };
+    if (result === 'hilang') return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id };
+  }
+  const newId = await insertPerforma(input, me.username);
+  if (newId === 'duplikat') return { error: `Data ${what} sudah ada di baris lain. Ubah baris tersebut.` };
   refresh();
-  return { ok: `Performa blast ${what} tersimpan.` };
+  return { id: newId };
 }
 
-export async function deletePerformaAction(fd: FormData) {
+export async function deletePerformaRow(id: number): Promise<void> {
   await requireUser();
-  const id = Number(field(fd, 'id'));
-  if (!Number.isInteger(id) || id <= 0) return;
-  await deletePerforma(id);
+  if (Number.isInteger(id) && id > 0) await deletePerforma(id);
   refresh();
 }
 

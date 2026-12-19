@@ -11,7 +11,10 @@ import { param, SearchParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
 import { cityStats, monthlyCustomers } from '@/lib/summary';
 import { Card, HBars, Kpi, LoadingBlock, PageHeader, ProductSelect, SplitBars, StackedBars } from '@/components/ui';
-import { formatCompactRupiah, formatNumber, formatPercent } from '@/utils/formatters';
+import { formatCompactRupiah, formatDate, formatNumber, formatPercent } from '@/utils/formatters';
+import { inRange, readRange, thisMonth } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
+import { START_DATE } from '@/lib/config';
 
 export default function DashboardPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
@@ -60,11 +63,41 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
 
   const maskedShare = ds.totals.valid ? ds.totals.masked / ds.totals.valid : 0;
 
+  // Ringkasan periode (filter dari-sampai, default bulan ini): order, omzet, customer beli, baru vs repeat order.
+  const range = readRange(sp, thisMonth(today));
+  const firstDate = new Map(cs.map((c) => [c.phone, c.firstDate]));
+  const periodOrders = view.orders.filter((o) => inRange(o.date, range));
+  const periodBuyers = new Set(periodOrders.map((o) => o.phone));
+  const periodNew = [...periodBuyers].filter((p) => inRange(firstDate.get(p) ?? '', range)).length;
+  const periodOmzet = periodOrders.reduce((sum, o) => sum + o.total, 0);
+  const periodCrm = periodOrders.filter((o) => o.channel === CHANNEL_CRM);
+
   return (
     <>
       <Form action="" className="filter-bar">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
       </Form>
+      <RangeFilter path="/" sp={sp} range={range} today={today} allFrom={START_DATE} note="berlaku untuk baris Periode" />
+
+      <h2 className="section-title">
+        Periode {formatDate(range.dari)} - {formatDate(range.sampai)}
+      </h2>
+      <div className="stats-grid">
+        <Kpi label="Omzet Periode" value={formatCompactRupiah(periodOmzet)} hint={`${formatNumber(periodOrders.length)} order · CRM ${formatCompactRupiah(periodCrm.reduce((a, o) => a + o.total, 0))}`} icon={Wallet} tone="amber" />
+        <Kpi label="Customer Beli" value={formatNumber(periodBuyers.size)} hint={`no. HP unik yang order di periode ini`} icon={Users} />
+        <Kpi label="Customer Baru" value={formatNumber(periodNew)} hint={`${formatPercent(periodBuyers.size ? periodNew / periodBuyers.size : 0)} dari customer beli`} icon={UserCheck} tone="purple" />
+        <Kpi
+          label="Customer Repeat Order"
+          value={formatNumber(periodBuyers.size - periodNew)}
+          hint={`${formatNumber(new Set(periodCrm.map((o) => o.phone)).size)} customer lewat CRM`}
+          icon={Repeat}
+          tone="emerald"
+        />
+      </div>
+
+      <h2 className="section-title">Semua data (2023 - sekarang)</h2>
 
       <div className="stats-grid">
         <Kpi label="Total Customer" value={formatNumber(cs.length)} hint={`No. HP unik yang pernah beli ${productLabel}`} icon={Users} />

@@ -1,42 +1,14 @@
 'use client';
 
-import { useActionState, useState } from 'react';
-import { ListChecks, Plus } from 'lucide-react';
-import { createCampaignAction, matchClosingAction } from '@/app/(crm)/kampanye/actions';
+import { useActionState, useEffect, useRef, useState } from 'react';
+import type { FocusEvent, KeyboardEvent } from 'react';
+import Link from 'next/link';
+import { AlertCircle, Check, ChevronRight, ListChecks, Loader2, Trash2 } from 'lucide-react';
+import { deleteCampaignRow, matchClosingAction, saveCampaignRow } from '@/app/(crm)/kampanye/actions';
 import { PRODUCT_FILTERS } from '@/lib/normalize';
+import { formatNumber, formatPercent } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
-
-type CampaignFormProps = {
-  segments: { id: string; label: string; count: number }[];
-  defaultSegment: string;
-  defaultProduct: string;
-  defaultMulai: string;
-};
-
-/** Tombol "Buat Kampanye" yang membuka form di popup. Setelah berhasil, halaman pindah ke kampanye baru. */
-export function CreateCampaignButton(props: CampaignFormProps) {
-  const [open, setOpen] = useState(false);
-  const [key, setKey] = useState(0);
-  return (
-    <>
-      <button
-        type="button"
-        className="btn-primary-gradient"
-        onClick={() => {
-          setKey((k) => k + 1); // form kosong lagi setiap dibuka
-          setOpen(true);
-        }}
-      >
-        <Plus size={15} /> Buat Kampanye
-      </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Buat Kampanye">
-        <p className="muted-small modal-intro">Daftar customer segmen yang dipilih akan dibekukan sebagai target kampanye.</p>
-        <CreateCampaignForm key={key} {...props} />
-      </Modal>
-    </>
-  );
-}
 
 /** Popup untuk menempel rekap closing tim (no. HP / kode booking) dan mencocokkannya dengan closing sistem. */
 export function MatchClosingButton({ campaignId }: { campaignId: number }) {
@@ -116,59 +88,393 @@ function UnmatchedList({ entries, more }: { entries: { token: string; reason: st
   );
 }
 
-function CreateCampaignForm({
+// ================= Tabel isian kampanye (seperti spreadsheet) =================
+
+export type CampaignSheetRecord = {
+  id: number;
+  nama: string;
+  segmen: string;
+  produk: string;
+  mulai: string;
+  selesai: string | null;
+  targetCr: number;
+};
+
+export type CampaignSheetStat = {
+  target: number;
+  closing: number;
+  needed: number;
+  cr: number;
+  status: 'Belum mulai' | 'Berjalan' | 'Selesai';
+};
+
+type Col = 'nama' | 'segmen' | 'produk' | 'mulai' | 'selesai' | 'targetCr';
+const COLS: Col[] = ['nama', 'segmen', 'produk', 'mulai', 'selesai', 'targetCr'];
+/** Kolom yang hanya bisa diganti selama kampanye belum mulai. */
+const LOCKED_WHEN_RUNNING: Col[] = ['segmen', 'produk', 'mulai'];
+const BLANK_ROWS = 2;
+const STATUS_TONE = { 'Belum mulai': 'info', Berjalan: 'warning', Selesai: '' } as const;
+
+type RowState = 'idle' | 'dirty' | 'saving' | 'error';
+
+interface Row {
+  key: string;
+  id: number | null;
+  nama: string;
+  segmen: string;
+  produk: string;
+  mulai: string;
+  selesai: string;
+  targetCr: string;
+  state: RowState;
+  error: string;
+}
+
+type Defaults = { segmen: string; produk: string; mulai: string; targetCr: string };
+
+let keySeq = 0;
+const newKey = () => `k${Date.now().toString(36)}${(keySeq++).toString(36)}`;
+const crText = (n: number) => String(n).replace('.', ',');
+
+const fromRecord = (c: CampaignSheetRecord): Row => ({
+  key: `id${c.id}`,
+  id: c.id,
+  nama: c.nama,
+  segmen: c.segmen,
+  produk: c.produk,
+  mulai: c.mulai,
+  selesai: c.selesai ?? '',
+  targetCr: crText(c.targetCr),
+  state: 'idle',
+  error: '',
+});
+
+const blankRow = (d: Defaults): Row => ({ key: newKey(), id: null, nama: '', selesai: '', state: 'idle', error: '', ...d });
+const isBlank = (r: Row) => !r.id && !r.nama.trim();
+const sameContent = (a: Row, b: Row) => COLS.every((c) => a[c] === b[c]);
+
+function withBlanks(rows: Row[], d: Defaults): Row[] {
+  let trailing = 0;
+  for (let i = rows.length - 1; i >= 0 && isBlank(rows[i]); i--) trailing++;
+  return trailing >= BLANK_ROWS ? rows : [...rows, ...Array.from({ length: BLANK_ROWS - trailing }, () => blankRow(d))];
+}
+
+/**
+ * Daftar kampanye yang langsung bisa diisi seperti spreadsheet (admin). Baris kosong di bawah = kampanye baru:
+ * dibuat begitu baris ditinggalkan / Enter, saat itu daftar customer segmennya dibekukan.
+ * Baris yang sudah ada tersimpan otomatis setiap sel ditinggalkan.
+ */
+export function KampanyeSheet({
+  campaigns,
+  stats,
   segments,
-  defaultSegment,
-  defaultProduct,
-  defaultMulai,
-}: CampaignFormProps) {
-  const [state, action] = useActionState(createCampaignAction, undefined);
+  defaults,
+}: {
+  campaigns: CampaignSheetRecord[];
+  stats: Record<number, CampaignSheetStat>;
+  segments: { id: string; label: string; count: number }[];
+  defaults: Defaults;
+}) {
+  const [rows, setRowsState] = useState<Row[]>(() => withBlanks(campaigns.map(fromRecord), defaults));
+  const rowsRef = useRef(rows);
+  const setRows = (next: Row[]) => {
+    rowsRef.current = withBlanks(next, defaults);
+    setRowsState(rowsRef.current);
+  };
+  const patch = (key: string, p: Partial<Row>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
+
+  const inflight = useRef(new Set<string>());
+  const again = useRef(new Set<string>());
+  const deleted = useRef(new Set<number>());
+  const gridRef = useRef<HTMLTableSectionElement>(null);
+  const focusValue = useRef('');
+
+  // Data terbaru dari server: baris yang sedang tidak diedit ikut diperbarui, kampanye baru dari orang lain ikut masuk.
+  useEffect(() => {
+    const server = new Map(campaigns.map((c) => [c.id, c]));
+    const local = new Set<number>();
+    const merged: Row[] = [];
+    for (const row of rowsRef.current) {
+      if (row.id === null) {
+        merged.push(row);
+        continue;
+      }
+      local.add(row.id);
+      const rec = server.get(row.id);
+      if (row.state !== 'idle') merged.push(row);
+      else if (rec) merged.push({ ...fromRecord(rec), key: row.key });
+    }
+    const added = campaigns.filter((c) => !local.has(c.id) && !deleted.current.has(c.id)).map(fromRecord);
+    if (added.length) {
+      const firstBlank = merged.findIndex((r) => r.id === null && isBlank(r));
+      merged.splice(firstBlank === -1 ? merged.length : firstBlank, 0, ...added);
+    }
+    rowsRef.current = withBlanks(merged, defaults);
+    setRowsState(rowsRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [campaigns]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (rowsRef.current.some((r) => r.state === 'dirty' || r.state === 'saving')) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  function edit(key: string, col: Col, value: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row) return;
+    const next: Row = { ...row, [col]: value, state: 'dirty', error: '' };
+    if (isBlank(next)) next.state = 'idle';
+    patch(key, next);
+  }
+
+  async function save(key: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row || row.state !== 'dirty' || isBlank(row)) return;
+    if (inflight.current.has(key)) {
+      again.current.add(key);
+      return;
+    }
+    const sent = row;
+    inflight.current.add(key);
+    patch(key, { state: 'saving', error: '' });
+    let result: { id?: number; error?: string };
+    try {
+      result = await saveCampaignRow({
+        id: row.id,
+        nama: row.nama,
+        segmen: row.segmen,
+        produk: row.produk,
+        mulai: row.mulai,
+        selesai: row.selesai,
+        targetCr: row.targetCr,
+      });
+    } catch {
+      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+    }
+    inflight.current.delete(key);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    const changed = !sameContent(now, sent);
+    if (result.error) patch(key, { state: changed ? 'dirty' : 'error', error: result.error });
+    else patch(key, { id: result.id ?? now.id, nama: changed ? now.nama : now.nama.trim(), state: changed ? 'dirty' : 'idle', error: '' });
+    if (again.current.delete(key) || (changed && now.id)) void save(key);
+  }
+
+  async function remove(row: Row) {
+    if (row.id && !confirm(`Hapus kampanye "${row.nama}"? Daftar customer dan validasi closing-nya ikut terhapus.`)) return;
+    setRows(rowsRef.current.filter((r) => r.key !== row.key));
+    if (row.id) {
+      deleted.current.add(row.id);
+      try {
+        await deleteCampaignRow(row.id);
+      } catch {
+        alert('Gagal menghapus. Muat ulang halaman lalu coba lagi.');
+      }
+    }
+  }
+
+  const focusCell = (rowIdx: number, colIdx: number) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${rowIdx}-${colIdx}"]`);
+    el?.focus();
+    if (el instanceof HTMLInputElement && el.type === 'text') el.select();
+  };
+
+  /** Navigasi keyboard; baris & kolom dibaca dari atribut data-cell ("baris-kolom"). */
+  function onCellKeyDown(e: KeyboardEvent<HTMLElement>) {
+    const el = e.currentTarget;
+    const [rowIdx, colIdx] = (el.dataset.cell ?? '').split('-').map(Number);
+    const row = rowsRef.current[rowIdx];
+    if (!row) return;
+    const plainText = el instanceof HTMLInputElement && el.type === 'text';
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !(el instanceof HTMLSelectElement)) {
+      e.preventDefault();
+      void save(row.key);
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowDown' && plainText) {
+      e.preventDefault();
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowUp' && plainText) {
+      e.preventDefault();
+      focusCell(rowIdx - 1, colIdx);
+    } else if (e.key === 'Escape') {
+      edit(row.key, COLS[colIdx], focusValue.current);
+      el.blur();
+    }
+  }
+
+  const onCellFocus = (e: FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
+    focusValue.current = e.currentTarget.value;
+  };
+
+  const unsaved = rows.filter((r) => r.state === 'dirty' || r.state === 'saving').length;
+  const errors = rows.filter((r) => r.error).length;
+  const segLabel = (s: { label: string; count: number }) => `${s.label} (${s.count.toLocaleString('id-ID')})`;
+
   return (
-    <form action={action} className="auth-form">
-      <label className="field">
-        <span>Nama kampanye</span>
-        <input className="input-text" name="nama" placeholder="mis. Treatment Can't Lose Them Nov 2026" required />
-      </label>
-      <label className="field">
-        <span>Segmen target</span>
-        <select className="dropdown-select" name="segmen" defaultValue={defaultSegment}>
-          {segments.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label} ({s.count.toLocaleString('id-ID')} customer)
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Produk (closing & segmen)</span>
-        <select className="dropdown-select" name="produk" defaultValue={defaultProduct}>
-          {PRODUCT_FILTERS.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="form-row">
-        <label className="field">
-          <span>Mulai</span>
-          <input className="input-text" type="date" name="mulai" defaultValue={defaultMulai} required />
-        </label>
-        <label className="field">
-          <span>Selesai (opsional)</span>
-          <input className="input-text" type="date" name="selesai" />
-        </label>
+    <>
+      <div className="table-toolbar sheet-toolbar">
+        <span className="muted-small">Ketik langsung di tabel. Baris kosong paling bawah untuk kampanye baru.</span>
+        <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
+          {errors ? (
+            <>
+              <AlertCircle size={14} /> {errors} baris perlu dicek
+            </>
+          ) : unsaved ? (
+            <>
+              <Loader2 size={14} className="spin" /> Menyimpan...
+            </>
+          ) : (
+            <>
+              <Check size={14} /> Semua tersimpan
+            </>
+          )}
+        </span>
       </div>
-      <label className="field">
-        <span>Target CR (%)</span>
-        <input className="input-text" name="target_cr" inputMode="decimal" defaultValue="2,5" required />
-      </label>
-      <p className="muted-small">
-        Jumlah customer di samping segmen dihitung untuk produk Gamamilk. Daftar customer dibekukan saat kampanye dibuat, dan bisa
-        diambil ulang selama kampanye belum dimulai.
+      <div className="table-wrapper">
+        <table className="sheet-grid kampanye-sheet">
+          <thead>
+            <tr>
+              <th className="col-no">#</th>
+              <th className="col-knama">Nama kampanye</th>
+              <th className="col-segmen">Segmen target</th>
+              <th className="col-produk">Produk</th>
+              <th className="col-tgl">Mulai</th>
+              <th className="col-tgl">Selesai</th>
+              <th className="col-cr" title="Target CR (%)">Target CR</th>
+              <th className="col-angka">Target</th>
+              <th className="col-angka">Closing</th>
+              <th className="col-angka">CR</th>
+              <th className="col-kstatus">Status</th>
+              <th className="col-aksi2" aria-label="Aksi" />
+            </tr>
+          </thead>
+          <tbody ref={gridRef}>
+            {rows.map((row, rowIdx) => {
+              const blank = isBlank(row);
+              const stat = row.id ? stats[row.id] : undefined;
+              const locked = !!stat && stat.status !== 'Belum mulai';
+              const common = (col: Col, colIdx: number) => ({
+                'data-cell': `${rowIdx}-${colIdx}`,
+                'aria-label': `${col} baris ${rowIdx + 1}`,
+                disabled: locked && LOCKED_WHEN_RUNNING.includes(col),
+                title: locked && LOCKED_WHEN_RUNNING.includes(col) ? 'Tidak bisa diubah: kampanye sudah berjalan' : undefined,
+              });
+              const onSelect = (col: Col, value: string) => {
+                edit(row.key, col, value);
+                if (row.id) void save(row.key);
+              };
+              return (
+                <tr
+                  key={row.key}
+                  className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : ''].filter(Boolean).join(' ') || undefined}
+                  // Baris lama tersimpan tiap sel ditinggalkan; baris baru baru dibuat saat seluruh baris ditinggalkan.
+                  onBlur={(e) => {
+                    if (row.id || !e.currentTarget.contains(e.relatedTarget as Node | null)) void save(row.key);
+                  }}
+                >
+                  <td className="col-no">
+                    {row.state === 'saving' ? (
+                      <Loader2 size={13} className="spin" aria-label="Menyimpan" />
+                    ) : row.error ? (
+                      <span title={row.error} className="sheet-err">
+                        <AlertCircle size={14} aria-label={row.error} />
+                      </span>
+                    ) : row.state === 'dirty' ? (
+                      <span className="sheet-dot" title="Belum tersimpan" />
+                    ) : (
+                      <span>{blank ? '' : rowIdx + 1}</span>
+                    )}
+                  </td>
+                  <td className="col-knama">
+                    <input
+                      {...common('nama', 0)} onFocus={onCellFocus} onKeyDown={onCellKeyDown}
+                      className="sheet-cell strong"
+                      value={row.nama}
+                      placeholder={blank ? '+ Ketik nama kampanye baru...' : undefined}
+                      maxLength={150}
+                      autoComplete="off"
+                      onChange={(e) => edit(row.key, 'nama', e.currentTarget.value)}
+                    />
+                  </td>
+                  <td className="col-segmen">
+                    <select {...common('segmen', 1)} onFocus={onCellFocus} onKeyDown={onCellKeyDown} className="sheet-cell" value={row.segmen} onChange={(e) => onSelect('segmen', e.currentTarget.value)}>
+                      {segments.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {segLabel(s)}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="col-produk">
+                    <select {...common('produk', 2)} onFocus={onCellFocus} onKeyDown={onCellKeyDown} className="sheet-cell" value={row.produk} onChange={(e) => onSelect('produk', e.currentTarget.value)}>
+                      {PRODUCT_FILTERS.map((p) => (
+                        <option key={p.value} value={p.value}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="col-tgl">
+                    <input {...common('mulai', 3)} onFocus={onCellFocus} onKeyDown={onCellKeyDown} className="sheet-cell" type="date" value={row.mulai} required onChange={(e) => edit(row.key, 'mulai', e.currentTarget.value)} />
+                  </td>
+                  <td className="col-tgl">
+                    <input {...common('selesai', 4)} onFocus={onCellFocus} onKeyDown={onCellKeyDown} className="sheet-cell" type="date" value={row.selesai} onChange={(e) => edit(row.key, 'selesai', e.currentTarget.value)} />
+                  </td>
+                  <td className="col-cr">
+                    <input
+                      {...common('targetCr', 5)} onFocus={onCellFocus} onKeyDown={onCellKeyDown}
+                      className="sheet-cell num"
+                      value={row.targetCr}
+                      inputMode="decimal"
+                      maxLength={6}
+                      autoComplete="off"
+                      onChange={(e) => edit(row.key, 'targetCr', e.currentTarget.value)}
+                    />
+                  </td>
+                  <td className="col-angka num sheet-ro">{stat ? formatNumber(stat.target) : ''}</td>
+                  <td className="col-angka num sheet-ro">{stat ? `${formatNumber(stat.closing)} / ${formatNumber(stat.needed)}` : ''}</td>
+                  <td className="col-angka num sheet-ro strong">{stat ? formatPercent(stat.cr, 2) : ''}</td>
+                  <td className="col-kstatus sheet-ro">{stat && <span className={`pill tone-${STATUS_TONE[stat.status]}`}>{stat.status}</span>}</td>
+                  <td className="col-aksi2">
+                    {row.id && (
+                      <Link className="icon-link" href={`/kampanye/${row.id}`} title="Buka detail kampanye" tabIndex={-1}>
+                        <ChevronRight size={15} />
+                      </Link>
+                    )}
+                    {!blank && (
+                      <button type="button" className="icon-link danger" title="Hapus kampanye" aria-label={`Hapus baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void remove(row)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {errors > 0 && (
+        <div className="sheet-errors">
+          {rows
+            .map((r, i) => ({ r, i }))
+            .filter(({ r }) => r.error)
+            .map(({ r, i }) => (
+              <div key={r.key} className="form-msg error">
+                Baris {i + 1}: {r.error}
+              </div>
+            ))}
+        </div>
+      )}
+      <p className="sheet-help muted-small">
+        Kampanye baru: ketik nama di baris kosong, pilih segmen, produk, tanggal, dan target CR. Kampanye dibuat saat kamu pindah dari baris itu
+        (atau <kbd>Enter</kbd>), dan saat itu daftar customer segmennya dibekukan. Perubahan di baris yang sudah ada tersimpan otomatis. Segmen, produk,
+        dan tanggal mulai hanya bisa diganti selama kampanye belum mulai (daftar customer diambil ulang otomatis). Angka customer di segmen dihitung
+        untuk produk Gamamilk. <kbd>Tab</kbd> ke kanan, <kbd>Enter</kbd> / <kbd>↓</kbd> ke bawah, <kbd>Esc</kbd> batalkan isian sel. Klik{' '}
+        <ChevronRight size={12} /> untuk detail & daftar customer.
       </p>
-      <FormMessage state={state} />
-      <SubmitButton pending="Membuat kampanye...">Buat kampanye</SubmitButton>
-    </form>
+    </>
   );
 }

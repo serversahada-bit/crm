@@ -4,11 +4,10 @@ import { Capaian, capaianPerCs, CsCapaian, csKey as holderKey, emptyCapaian, Tim
 import type { Order } from './dataset';
 import { PROGRES_HIDDEN_CS } from './config';
 import type { Dataset } from './dataset';
-import { monthDays } from './crmOrders';
-import { monthParam, REPORT_PRODUCTS, todayWib } from './laporanOtomatis';
+import { datesDesc, rangeLabel, REPORT_PRODUCTS, todayWib } from './laporanOtomatis';
+import type { DateRange } from './range';
 import { CHANNEL_CRM } from './normalize';
 import { loadLeadsDaily } from './progresSheet';
-import { monthRange } from './promoForm';
 import type { XlsxSheet } from './xlsx';
 
 /** Data customer pegangan satu CRM dan berapa yang closing (beli lagi) di bulan laporan. */
@@ -112,11 +111,11 @@ function mergeSameCs(rows: CsCapaian[]): CsCapaian[] {
   return [...byKey.values()].sort((a, b) => a.tim.localeCompare(b.tim) || b.total.qty - a.total.qty);
 }
 
-export async function progresReport(ds: Dataset, monthRaw: string, tim: string, produk: string): Promise<ProgresReport> {
-  const month = monthParam(monthRaw);
-  const [from, last] = monthRange(month);
+export async function progresReport(ds: Dataset, range: DateRange, tim: string, produk: string): Promise<ProgresReport> {
+  const month = rangeLabel(range);
+  const from = range.dari;
   const today = todayWib();
-  const to = last < today ? last : today;
+  const to = range.sampai < today ? range.sampai : today;
   const codes = REPORT_PRODUCTS.find((p) => p.code === produk)?.codes ?? null;
   const timFilter = tim === 'CRM' || tim === 'CSO' ? tim : '';
   const [leads] = await Promise.all([loadLeadsDaily(from, to)]);
@@ -129,7 +128,7 @@ export async function progresReport(ds: Dataset, monthRaw: string, tim: string, 
       for (const [key, v] of leads) if (key.endsWith(`|${name}`)) n += v;
       return { ...r, leads: r.tim === 'CSO' ? n : 0, cr: r.tim === 'CRM' ? (cr.get(holderKey(r.cs)) ?? null) : null };
     });
-  return { month, tim: timFilter, produk: codes ? produk : '', days: monthDays(month, to).reverse(), rows };
+  return { month, tim: timFilter, produk: codes ? produk : '', days: datesDesc(from, to).reverse(), rows };
 }
 
 const crPct = (p: CrPool | undefined) => (p?.data ? Math.round((p.closing / p.data) * 10000) / 100 : null);

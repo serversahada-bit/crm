@@ -2,10 +2,10 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { createPromos, deletePromo, replaceMonths, updatePromo } from '@/lib/jadwalPromo';
+import { createPromo, deletePromo, replaceMonths, updatePromo } from '@/lib/jadwalPromo';
 import { parseJadwalPromoRows } from '@/lib/jadwalPromoImport';
 import { readUploadRows } from '@/lib/xlsxRead';
-import { isJpProduct, JadwalPromoInput, JpProduct, VALUE_CREATION } from '@/lib/jadwalPromoForm';
+import { isJpProduct, JadwalPromoInput, VALUE_CREATION } from '@/lib/jadwalPromoForm';
 import { DATE_RE, parseMoney } from '@/lib/promoForm';
 import { field, FormState } from '@/lib/userForm';
 
@@ -14,55 +14,65 @@ import { field, FormState } from '@/lib/userForm';
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
 const optionalInt = (raw: string) => (raw.trim() ? Math.min(parseMoney(raw), 10_000_000) : null);
 
-/** Isian bersama (tanpa produk). Produk dibaca terpisah karena saat tambah bisa lebih dari satu. */
-function readInput(fd: FormData): Omit<JadwalPromoInput, 'produk'> | string {
-  const allDay = fd.get('all_day') === '1';
-  const tanggal = allDay ? '' : field(fd, 'tanggal');
-  if (!allDay && (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31')) return 'Tanggal mulai blast wajib diisi (atau centang Promo all day).';
-  const bulan = allDay ? field(fd, 'bulan') : tanggal.slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return 'Bulan wajib diisi.';
-  const promo = clean(field(fd, 'promo'), 300);
-  if (!promo) return 'Jenis / hadiah promo wajib diisi.';
-  const alamat = Math.min(parseMoney(field(fd, 'alamat')), 1_000_000);
-  const box = Math.min(parseMoney(field(fd, 'box')), 10_000_000);
-  return {
+export interface PromoRowInput {
+  id: number | null;
+  bulan: string; // "YYYY-MM"
+  tanggal: string; // "YYYY-MM-DD", '' = promo all day
+  produk: string;
+  promo: string;
+  program: string;
+  peruntukan: string;
+  dataBulan: string;
+  keterangan: string;
+  jadwalDesain: string;
+  jumlahBonus: string; // seperti diketik, '' = kosong
+  sisaBonus: string;
+  alamat: string;
+  box: string;
+  valueCreation: string[];
+  evaluasi: string;
+}
+
+/** Simpan satu baris tabel jadwal promo: tambah (id null) atau ubah. */
+export async function savePromoRow(row: PromoRowInput): Promise<{ id?: number; error?: string }> {
+  const me = await requireUser();
+  const tanggal = row.tanggal;
+  if (tanggal && (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31')) return { error: 'Tanggal mulai blast tidak valid.' };
+  const bulan = tanggal ? tanggal.slice(0, 7) : row.bulan;
+  if (!/^\d{4}-\d{2}$/.test(bulan)) return { error: 'Bulan tidak valid.' };
+  if (!isJpProduct(row.produk)) return { error: 'Pilih produk.' };
+  const promo = clean(row.promo, 300);
+  if (!promo) return { error: 'Jenis / hadiah promo wajib diisi.' };
+  const input: JadwalPromoInput = {
     bulan,
     tanggal,
+    produk: row.produk,
     promo,
-    program: clean(field(fd, 'program'), 200),
-    peruntukan: clean(field(fd, 'peruntukan'), 300),
-    dataBulan: clean(field(fd, 'data_bulan'), 100),
-    keterangan: clean(field(fd, 'keterangan'), 500),
-    jadwalDesain: clean(field(fd, 'jadwal_desain'), 200),
-    jumlahBonus: optionalInt(field(fd, 'jumlah_bonus')),
-    sisaBonus: optionalInt(field(fd, 'sisa_bonus')),
-    alamat,
-    box,
-    valueCreation: VALUE_CREATION.filter((v) => fd.getAll('value_creation').includes(v)),
-    evaluasi: clean(field(fd, 'evaluasi'), 500),
+    program: clean(row.program, 200),
+    peruntukan: clean(row.peruntukan, 300),
+    dataBulan: clean(row.dataBulan, 100),
+    keterangan: clean(row.keterangan, 500),
+    jadwalDesain: clean(row.jadwalDesain, 200),
+    jumlahBonus: optionalInt(row.jumlahBonus),
+    sisaBonus: optionalInt(row.sisaBonus),
+    alamat: Math.min(parseMoney(row.alamat), 1_000_000),
+    box: Math.min(parseMoney(row.box), 10_000_000),
+    valueCreation: VALUE_CREATION.filter((v) => row.valueCreation.includes(v)),
+    evaluasi: clean(row.evaluasi, 500),
   };
-}
-
-/** Tambah (bisa untuk beberapa produk sekaligus) atau ubah (dengan id, satu produk). */
-export async function saveJadwalPromo(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
-  const input = readInput(fd);
-  if (typeof input === 'string') return { error: input };
-  const produk = [...new Set(fd.getAll('produk').map(String))].filter(isJpProduct) as JpProduct[];
-  if (!produk.length) return { error: 'Pilih minimal satu produk.' };
-  const id = Number(field(fd, 'id'));
-  if (Number.isInteger(id) && id > 0) {
-    if (!(await updatePromo(id, { ...input, produk: produk[0] }, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  } else await createPromos(produk.map((p) => ({ ...input, produk: p })), me.username);
+  if (row.id) {
+    if (!(await updatePromo(row.id, input, me.username))) return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id: row.id };
+  }
+  const id = await createPromo(input, me.username);
   refresh();
-  return { ok: `Promo "${input.promo.slice(0, 40)}" tersimpan${produk.length > 1 ? ` untuk ${produk.length} produk` : ''}.` };
+  return { id };
 }
 
-export async function deleteJadwalPromoAction(fd: FormData) {
+export async function deletePromoRow(id: number): Promise<void> {
   await requireUser();
-  const id = Number(field(fd, 'id'));
-  if (!Number.isInteger(id) || id <= 0) return;
-  await deletePromo(id);
+  if (Number.isInteger(id) && id > 0) await deletePromo(id);
   refresh();
 }
 

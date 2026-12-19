@@ -1,7 +1,9 @@
 import type { NextRequest } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { jadwalPromoSheet } from '@/lib/laporan';
-import { listMonth } from '@/lib/jadwalPromo';
+import { listRangeDates } from '@/lib/jadwalPromo';
+import { readRange, thisMonth } from '@/lib/range';
+import { todayWib } from '@/lib/laporanOtomatis';
 import { buildXlsxBook } from '@/lib/xlsx';
 import { TEMPLATE_HEADERS } from '@/lib/jadwalPromoImport';
 
@@ -28,13 +30,14 @@ export async function GET(request: NextRequest) {
       },
     });
   }
-  if (!/^\d{4}-\d{2}$/.test(bulan)) return new Response('Parameter bulan harus YYYY-MM', { status: 400 });
+  // Rentang ?dari&sampai (tautan lama ?bulan=YYYY-MM tetap dikenali); tanpa keduanya = bulan berjalan.
+  const r = readRange(Object.fromEntries(request.nextUrl.searchParams), thisMonth(todayWib()));
 
-  const file = await buildXlsxBook([jadwalPromoSheet(await listMonth(bulan))]);
+  const file = await buildXlsxBook([jadwalPromoSheet(await listRangeDates(r.dari, r.sampai))]);
   return new Response(new Uint8Array(file), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="jadwal-promo-crm-${bulan}.xlsx"`,
+      'Content-Disposition': `attachment; filename="jadwal-promo-crm-${r.dari}_${r.sampai}.xlsx"`,
     },
   });
 }

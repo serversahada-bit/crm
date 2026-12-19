@@ -1,10 +1,11 @@
 // Laporan harian otomatis dari data (tanpa input manual): Omset & Promo, Performa Blast.
 // Halaman dan export Excel memakai fungsi yang sama agar angkanya selalu sama.
 import { listRange as listBlasts } from './blasting';
-import { CrmOrder, DayTotals, emptyTotals, loadCrmOrders, monthDays, sumTotals, totalsBy } from './crmOrders';
+import { CrmOrder, DayTotals, emptyTotals, loadCrmOrders, sumTotals, totalsBy } from './crmOrders';
 import type { Dataset } from './dataset';
 import type { ProductCode } from './normalize';
-import { loadCosDaily } from './progresSheet';
+import { loadCosRange } from './progresSheet';
+import type { DateRange } from './range';
 import { monthRange } from './promoForm';
 import type { XlsxSheet } from './xlsx';
 
@@ -30,11 +31,23 @@ export function monthParam(raw: string): string {
   return /^\d{4}-\d{2}$/.test(raw) ? raw : todayWib().slice(0, 7);
 }
 
-/** Batas akhir laporan: akhir bulan, atau hari ini untuk bulan berjalan. */
-function untilOf(month: string): string {
-  const [, last] = monthRange(month);
+/** Batas akhir laporan: akhir rentang, atau hari ini bila rentang masih berjalan. */
+function untilOf(r: DateRange): string {
   const today = todayWib();
-  return last < today ? last : today;
+  return r.sampai < today ? r.sampai : today;
+}
+
+/** Semua tanggal from..until (inklusif), terbaru dulu. */
+export function datesDesc(from: string, until: string): string[] {
+  const out: string[] = [];
+  for (let d = until; d >= from && out.length < 3700; d = new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)) out.push(d);
+  return out;
+}
+
+/** Label laporan untuk nama sheet / file: "YYYY-MM" bila tepat satu bulan, selain itu "dari_sampai". */
+export function rangeLabel(r: DateRange): string {
+  const [first, last] = monthRange(r.dari.slice(0, 7));
+  return r.dari === first && r.sampai === last ? r.dari.slice(0, 7) : `${r.dari}_${r.sampai}`;
 }
 
 // ---------- Omset & Promo Harian ----------
@@ -79,18 +92,19 @@ function giftRekap(orders: CrmOrder[]): GiftRekap[] {
   return [...map.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
 }
 
-export async function promoReport(ds: Dataset, month: string, produk: string): Promise<PromoReport> {
-  const [from] = monthRange(month);
-  const until = untilOf(month);
-  const [orders, cos] = await Promise.all([loadCrmOrders(ds, from, until), loadCosDaily(month)]);
+export async function promoReport(ds: Dataset, range: DateRange, produk: string): Promise<PromoReport> {
+  const from = range.dari;
+  const until = untilOf(range);
+  const month = rangeLabel(range);
+  const [orders, cos] = await Promise.all([loadCrmOrders(ds, from, until), loadCosRange(from, until)]);
   const inScope = (o: CrmOrder) => !produk || reportProductOf(o.product) === produk;
   const scoped = orders.filter(inScope);
   const byDay = totalsBy(scoped, (o) => o.date);
   const spOf = (date: string, code: string) =>
     REPORT_PRODUCTS.filter((r) => !code || r.code === code).reduce((s, r) => s + (cos.get(`${date}|${r.codes[0]}`)?.salesPromotion ?? 0), 0);
-  const days = monthDays(month, until).map((date) => ({ date, t: byDay.get(date) ?? emptyTotals(), salesPromotion: spOf(date, produk) }));
+  const days = datesDesc(from, until).map((date) => ({ date, t: byDay.get(date) ?? emptyTotals(), salesPromotion: spOf(date, produk) }));
   const byProduct = totalsBy(orders, (o) => reportProductOf(o.product));
-  const dates = monthDays(month, until);
+  const dates = datesDesc(from, until);
   return {
     month,
     produk,
@@ -187,14 +201,15 @@ export interface BlastReport {
 /** Produk di Jadwal Blasting -> produk laporan (Pheno Body & G'Nait masuk "Produk lain"). */
 const blastProductOf = (code: string) => (['GM', 'GMP', 'GMPLUS', 'SEREAL'].includes(code) ? code : 'LAIN');
 
-export async function blastReport(ds: Dataset, month: string, produk: string): Promise<BlastReport> {
-  const [from] = monthRange(month);
-  const until = untilOf(month);
+export async function blastReport(ds: Dataset, range: DateRange, produk: string): Promise<BlastReport> {
+  const from = range.dari;
+  const until = untilOf(range);
+  const month = rangeLabel(range);
   const [orders, blasts] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until)]);
   const scopedOrders = orders.filter((o) => !produk || reportProductOf(o.product) === produk);
   const scopedBlasts = blasts.filter((b) => !produk || blastProductOf(b.produk) === produk);
   const byDay = totalsBy(scopedOrders, (o) => o.date);
-  const days = monthDays(month, until).map((date) => {
+  const days = datesDesc(from, until).map((date) => {
     const list = scopedBlasts.filter((b) => b.tanggal === date);
     const t = byDay.get(date) ?? emptyTotals();
     return { date, data: list.reduce((s, b) => s + b.terblast, 0), blasts: list.length, t, spend: t.diskon + t.cashback };

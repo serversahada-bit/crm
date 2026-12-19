@@ -7,6 +7,7 @@ import { listUsers } from '@/lib/users';
 import { LoadingBlock, PageHeader } from '@/components/ui';
 import { AddUserButton } from '@/components/UserForms';
 import { formatDate } from '@/utils/formatters';
+import { ROLE_LABEL, ROLE_TONE } from '@/lib/roles';
 
 export default function PenggunaPage() {
   return (
@@ -56,7 +57,7 @@ async function UserList() {
                 </td>
                 <td className="mono">{u.username}</td>
                 <td>
-                  <span className={`pill ${u.role === 'admin' ? 'tone-info' : ''}`}>{u.role === 'admin' ? 'Admin' : 'CS'}</span>
+                  <span className={`pill ${ROLE_TONE[u.role]}`}>{ROLE_LABEL[u.role]}</span>
                 </td>
                 <td>{u.namaCs || '-'}</td>
                 <td>

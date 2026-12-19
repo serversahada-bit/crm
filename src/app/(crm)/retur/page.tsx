@@ -1,9 +1,13 @@
 import { Suspense } from 'react';
+import { inRange, rangeQuery, readRange } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { START_DATE } from '@/lib/config';
 import Form from 'next/form';
 import Link from 'next/link';
 import { MessageCircle, PackageX, RefreshCw, Trash2, UserX, Wallet } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth';
-import { dataYears, getView, memo, monthLabel, ReturOrder } from '@/lib/dataset';
+import { getView, memo, monthLabel, ReturOrder } from '@/lib/dataset';
 import { CHANNEL_CRM, CHANNEL_CSO, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { listFu } from '@/lib/returFu';
@@ -14,7 +18,9 @@ import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Empty, HBars, Kpi, LoadingBlock, PageHeader, Pagination, ProductSelect } from '@/components/ui';
 import { formatCompactRupiah, formatDate, formatNumber, formatPercent, formatPhone, formatRupiah } from '@/utils/formatters';
 import { deleteSourceAction, saveFuAction, syncNowAction } from './actions';
+import { isAdminRole } from '@/lib/roles';
 
+const START_FROM = START_DATE; // data order paling awal yang dimuat
 const PAGE_SIZE = 50;
 
 export default function ReturPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -63,13 +69,16 @@ function countBy(rows: ReturOrder[], key: (r: ReturOrder) => string): [string, n
 async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
-  const tahun = param(sp, 'tahun');
+  // Rentang tanggal order; default semua data (sejak 2023).
+  const today = todayWib();
+  const range = readRange(sp, { dari: START_FROM, sampai: today });
+  const rangeKey = rangeQuery(range);
   const sumber = param(sp, 'sumber', 'semua');
   const status = param(sp, 'status');
   const cs = param(sp, 'cs');
   const fu = param(sp, 'fu'); // '' | 'belum' | FuStatus
   const [{ ds, view }, fuMap, sources, user] = await Promise.all([getView(produk), listFu(), listSources(), getCurrentUser()]);
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = isAdminRole(user?.role);
 
   const codes = PRODUCT_FILTERS.find((p) => p.value === produk)?.codes;
   // Customer yang punya minimal 1 order sukses (semua produk); sisanya tidak dihitung sebagai customer.
@@ -77,7 +86,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const base = ds.returns.filter(
     (r) =>
       (!codes || codes.includes(r.product)) &&
-      (!tahun || r.date.startsWith(tahun)) &&
+      inRange(r.date, range) &&
       (sumber === 'semua' || DIVISI_OF[r.channel] === sumber.toUpperCase()),
   );
   const rows = base
@@ -96,18 +105,18 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   // Rasio retur order CSO pada periode & produk yang sama.
   const delivered = memo(
     view,
-    `retur-cso|${tahun}`,
-    () => view.orders.filter((o) => o.channel === CHANNEL_CSO && (!tahun || o.date.startsWith(tahun))).length,
+    `retur-cso|${rangeKey}`,
+    () => view.orders.filter((o) => o.channel === CHANNEL_CSO && inRange(o.date, range)).length,
   );
   const csoReturns = base.filter((r) => r.channel === CHANNEL_CSO).length;
 
-  // Rasio retur per bulan & divisi, dan per CS: semua order (terkirim + retur) produk & tahun yang difilter.
-  const rates = memo(view, `retur-rasio|${tahun}`, () => {
+  // Rasio retur per bulan & divisi, dan per CS: semua order (terkirim + retur) produk & rentang tanggal yang difilter.
+  const rates = memo(view, `retur-rasio|${rangeKey}`, () => {
     const byMonth = new Map<string, Rate>(); // "bulan|divisi"
     const byCs = new Map<string, Rate>(); // "cs|divisi"
     const count = (o: { month: number; channel: string; cs: string; date: string }, retur: boolean) => {
       const divisi = DIVISI_OF[o.channel];
-      if (!divisi || (tahun && !o.date.startsWith(tahun))) return;
+      if (!divisi || !inRange(o.date, range)) return;
       add(byMonth, `${o.month}|${divisi}`, retur);
       if (o.cs !== '-') add(byCs, `${o.cs}|${divisi}`, retur);
     };
@@ -115,7 +124,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
     for (const r of ds.returns) if (!codes || codes.includes(r.product)) count(r, true);
     return { byMonth, byCs };
   });
-  const months = [...new Set([...rates.byMonth.keys()].map((k) => +k.split('|')[0]))].sort((a, b) => b - a).slice(0, tahun ? 12 : 13);
+  const months = [...new Set([...rates.byMonth.keys()].map((k) => +k.split('|')[0]))].sort((a, b) => b - a).slice(0, 13);
   const monthRate = (m: number, d: Divisi) => rates.byMonth.get(`${m}|${d}`) ?? { retur: 0, total: 0 };
   const csRows = [...rates.byCs.entries()]
     .map(([key, r]) => {
@@ -132,19 +141,11 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
 
   return (
     <>
+      <RangeFilter path="/retur" sp={sp} range={range} today={today} allFrom={START_FROM} drop={['tahun']} />
       <Form action="" className="filter-bar">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
-        <label className="field">
-          <span>Tahun order</span>
-          <AutoSubmitSelect name="tahun" defaultValue={tahun}>
-            <option value="">Semua tahun</option>
-            {dataYears(ds).map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
         <label className="field">
           <span>Divisi</span>
           <AutoSubmitSelect name="sumber" defaultValue={sumber}>

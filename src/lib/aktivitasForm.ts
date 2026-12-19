@@ -56,11 +56,12 @@ export function parseStatus(raw: string): AktivitasStatus | null {
   return map[s] ?? null;
 }
 
-/** "08.00", "8:00", "08.30" -> "08:00"; selain itu ''. */
+/** "08.00", "8:00", "08.30", "0830", "8" -> "08:00" / "08:30"; selain itu ''. */
 export function parseTime(raw: string): string {
-  const m = raw.trim().match(/^(\d{1,2})[.:](\d{2})$/);
+  const v = raw.trim();
+  const m = v.match(/^(\d{1,2})[.:,](\d{2})$/) ?? v.match(/^(\d{1,2})(\d{2})$/) ?? v.match(/^(\d{1,2})()$/);
   if (!m) return '';
-  const t = `${m[1].padStart(2, '0')}:${m[2]}`;
+  const t = `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
   return TIME_RE.test(t) ? t : '';
 }
 

@@ -66,7 +66,7 @@ export async function setupFirstAdmin(_prev: FormState, fd: FormData): Promise<F
   let user: UserRecord | null;
   try {
     if ((await countUsers()) > 0) return { error: 'Akun admin sudah ada. Silakan login.' };
-    await insertUser({ username, nama, passwordHash: await hashPassword(String(fd.get('password'))), role: 'admin', namaCs: null });
+    await insertUser({ username, nama, passwordHash: await hashPassword(String(fd.get('password'))), role: 'superadmin', namaCs: null });
     user = await findUserByUsername(username);
   } catch {
     return { error: DB_ERROR };

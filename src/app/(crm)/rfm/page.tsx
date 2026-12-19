@@ -2,13 +2,15 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
-import { FREQUENCY_SCORE, RECENCY_SCORE, RECENT_BUY_DAYS } from '@/lib/config';
-import { dataYears, getView } from '@/lib/dataset';
+import { FREQUENCY_SCORE, RECENCY_SCORE, RECENT_BUY_DAYS, START_DATE } from '@/lib/config';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { readRange } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
+import { getView, periodeOf } from '@/lib/dataset';
 import { DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { SEGMENT_BY_ID, SEGMENTS, segmentOf } from '@/lib/rfm';
 import { rfmSummary } from '@/lib/summary';
-import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, LoadingBlock, PageHeader, ProductSelect } from '@/components/ui';
 import { formatCompactRupiah, formatDate, formatDays, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
@@ -29,11 +31,16 @@ export default function RfmPage({ searchParams }: { searchParams: Promise<Search
 async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
-  const { ds, view } = await getView(produk, param(sp, 'periode'));
-  const periode = view.year ? String(view.year) : '';
+  // Rentang transaksi (dari-sampai); tautan lama ?periode=2025 dibaca sebagai tahun 2025. Default semua data.
+  const today = todayWib();
+  const legacyYear = /^\d{4}$/.test(param(sp, 'periode')) ? param(sp, 'periode') : '';
+  const range = readRange(sp, legacyYear ? { dari: `${legacyYear}-01-01`, sampai: `${legacyYear}-12-31` } : { dari: START_DATE, sampai: today });
+  const { ds, view } = await getView(produk, periodeOf(range));
+  const periode = view.range ? (view.year ? String(view.year) : periodeOf(view.range)) : '';
+  const periodeLabel = view.year ? `tahun ${view.year}` : view.range ? `${formatDate(view.range.dari)} - ${formatDate(view.range.sampai)}` : '';
   const cs = view.customers;
   const query = `produk=${produk}${periode ? `&periode=${periode}` : ''}`;
-  const yearEnd = periode && `${periode}-12-31` < ds.refDate ? `${periode}-12-31` : ds.refDate;
+  const yearEnd = view.range && view.range.sampai < ds.refDate ? view.range.sampai : ds.refDate;
   // Di-cache sampai data dimuat ulang.
   const { totalSpend, stats, grid, gridMax, mBreaks } = rfmSummary(view);
 
@@ -58,28 +65,20 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
     <>
       <Form action="" className="filter-bar">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
-        <label className="field">
-          <span>Periode transaksi</span>
-          <AutoSubmitSelect name="periode" defaultValue={periode}>
-            <option value="">Semua (2023 - sekarang)</option>
-            {dataYears(ds).map((y) => (
-              <option key={y} value={y}>
-                Tahun {y}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
       </Form>
+      <RangeFilter path="/rfm" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['periode']} note="periode transaksi yang dinilai" />
 
       {periode && (
         <div className="note">
           <span>
-            RFM tahun {periode}: hanya {formatNumber(cs.length)} customer yang order di tahun {periode}, dengan Frequency & Monetary dari
-            order tahun itu saja dan Recency dihitung per {formatDate(yearEnd)}.{' '}
+            RFM {periodeLabel}: hanya {formatNumber(cs.length)} customer yang order di periode ini, dengan Frequency & Monetary dari
+            order periode itu saja dan Recency dihitung per {formatDate(yearEnd)}.{' '}
             Customer yang beli lagi dalam {RECENT_BUY_DAYS} hari terakhir otomatis tidak ikut daftar & Excel segmen, tapi yang beli
             lagi lebih lama dari itu (setelah {formatDate(yearEnd)}) tetap masuk segmen lama. Cek kolom &quot;Order Terakhir (Semua
-            Produk)&quot; di file Excel, atau pakai periode &quot;Semua&quot; untuk blasting.
+            Produk)&quot; di file Excel, atau pakai &quot;Semua data&quot; untuk blasting.
           </span>
         </div>
       )}
@@ -116,7 +115,7 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
               {s.recent > 0 && (
                 <p className="muted-small">
                   {formatNumber(s.recent)} di antaranya sudah beli lagi ({RECENT_BUY_DAYS} hari terakhir, produk lain
-                  {periode ? ' / setelah ' + periode : ''}): tidak ikut daftar & Excel, tidak perlu di-blast.
+                  {periode ? ` / setelah ${formatDate(yearEnd)}` : ''}): tidak ikut daftar & Excel, tidak perlu di-blast.
                 </p>
               )}
               <p className="segment-action">💡 {seg.action}</p>

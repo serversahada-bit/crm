@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { Card, LoadingBlock, PageHeader } from '@/components/ui';
 import { ChangeOwnPasswordForm } from '@/components/UserForms';
+import { ROLE_LABEL } from '@/lib/roles';
 
 export default function AkunPage() {
   return (
@@ -30,7 +31,7 @@ async function Akun() {
           </div>
           <div>
             <dt>Peran</dt>
-            <dd>{me.role === 'admin' ? 'Admin' : 'CS'}</dd>
+            <dd>{ROLE_LABEL[me.role]}</dd>
           </div>
           <div>
             <dt>Nama CS</dt>

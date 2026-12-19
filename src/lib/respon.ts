@@ -101,9 +101,10 @@ function setterArgs(input: ResponInput, by: string): unknown[] {
   return [input.tanggal, input.cs, input.nama, input.nomor, input.produk, input.kategori, input.kendala, input.aksi, input.autotext, input.ditagih ? 1 : 0, input.hasil, by];
 }
 
-export async function createRespon(input: ResponInput, by: string): Promise<void> {
+export async function createRespon(input: ResponInput, by: string): Promise<number> {
   await ensureTable();
-  await pool.query(`INSERT INTO ${RESPON_TABLE} SET ${SETTERS}`, setterArgs(input, by));
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${RESPON_TABLE} SET ${SETTERS}`, setterArgs(input, by));
+  return res.insertId;
 }
 
 /** false bila data sudah dihapus orang lain. */

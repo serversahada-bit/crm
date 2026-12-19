@@ -2,7 +2,11 @@ import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Building2, MapPin, Search, Users, Wallet } from 'lucide-react';
-import { getView } from '@/lib/dataset';
+import { getView, periodeOf } from '@/lib/dataset';
+import { START_DATE } from '@/lib/config';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { readRange } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { acquisitionChannels, cityStats, CityStat } from '@/lib/summary';
@@ -40,7 +44,10 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const q = param(sp, 'q').trim().toLowerCase();
   const provinsi = param(sp, 'provinsi');
   const urut = SORTS.find((s) => s.value === param(sp, 'urut')) ?? SORTS[0];
-  const { view } = await getView(produk);
+  // Rentang order: customer & omzet dihitung dari order di rentang ini saja. Default semua data.
+  const today = todayWib();
+  const range = readRange(sp, { dari: START_DATE, sampai: today });
+  const { view } = await getView(produk, periodeOf(range));
 
   const channels = acquisitionChannels(view);
   const channelParam = param(sp, 'channel');
@@ -63,7 +70,10 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
 
   return (
     <>
+      <RangeFilter path="/kota" sp={sp} range={range} today={today} allFrom={START_DATE} note="customer yang order di rentang ini" />
       <Form action="" className="filter-bar">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
         <label className="field">
           <span>Channel akuisisi</span>

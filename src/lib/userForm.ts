@@ -1,5 +1,5 @@
 import { PASSWORD_MIN_LENGTH } from './password';
-import type { Role } from './users';
+import type { Role } from './roles';
 
 /** Hasil server action form: pesan error atau sukses yang ditampilkan di form. */
 export type FormState = { error?: string; ok?: string } | undefined;
@@ -25,6 +25,7 @@ export function newPasswordError(fd: FormData, name = 'password', confirm = 'kon
   return null;
 }
 
+/** Peran dari form: hanya admin / cs (Super Admin tidak bisa dipilih lewat form). */
 export function readRole(fd: FormData): Role {
   return field(fd, 'role') === 'admin' ? 'admin' : 'cs';
 }

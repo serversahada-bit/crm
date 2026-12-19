@@ -14,6 +14,7 @@ import { Card, Empty, Kpi, LoadingBlock, Pagination, SplitBars, StackedBars } fr
 import { formatCompactRupiah, formatDate, formatDays, formatNumber, formatPercent, formatPhone, formatRupiah } from '@/utils/formatters';
 import { deleteCampaignAction, resnapshotAction, validateClosingAction } from '../actions';
 import { MatchClosingButton } from '@/components/KampanyeForms';
+import { isAdminRole } from '@/lib/roles';
 
 const PAGE_SIZE = 50;
 
@@ -60,7 +61,7 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
   if (!campaign) notFound();
 
   const { ds } = await getView(campaign.produk);
-  const isAdmin = (await getCurrentUser())?.role === 'admin';
+  const isAdmin = isAdminRole((await getCurrentUser())?.role);
   const status = campaignStatus(ds, campaign);
   const progress = campaignProgress(ds, campaign, await loadMembers(campaign.id));
   const closed = progress.members.filter((m) => m.closingDate);

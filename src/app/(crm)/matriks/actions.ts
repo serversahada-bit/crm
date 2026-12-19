@@ -2,7 +2,7 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { copyMonth, createMatriks, deleteMatriks, nextUrutan, previousMonthWith, replaceDivisi, updateMatriks } from '@/lib/matriks';
+import { copyMonth, createOneMatriks, deleteMatriks, nextUrutan, previousMonthWith, replaceDivisi, updateMatriks } from '@/lib/matriks';
 import { divisiLabel, isDivisi, parseMatriksSheet, matriksTextFromRows } from '@/lib/matriksForm';
 import { readUploadRows } from '@/lib/xlsxRead';
 import { field, FormState } from '@/lib/userForm';
@@ -12,40 +12,40 @@ import { field, FormState } from '@/lib/userForm';
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
 const BULAN_RE = /^\d{4}-\d{2}$/;
 
-export async function saveMatriks(_prev: FormState, fd: FormData): Promise<FormState> {
+/** Simpan satu baris tabel matriks: tambah (id null) atau ubah. No urut kosong = paling bawah. */
+export async function saveMatriksRow(id: number | null, v: Record<string, string>): Promise<{ id?: number; error?: string; urutan?: number }> {
   const me = await requireUser();
-  const bulan = field(fd, 'bulan');
+  const bulan = v.bulan ?? '';
   if (!BULAN_RE.test(bulan)) return { error: 'Bulan tidak valid.' };
-  const divisi = field(fd, 'divisi');
+  const divisi = v.divisi ?? '';
   if (!isDivisi(divisi)) return { error: 'Pilih divisi.' };
-  const matriks = clean(field(fd, 'matriks'), 300);
+  const matriks = clean(v.matriks ?? '', 300);
   if (!matriks) return { error: 'Poin matriks wajib diisi.' };
-  const urutanRaw = Number(field(fd, 'urutan'));
-  const id = Number(field(fd, 'id'));
-  const editing = Number.isInteger(id) && id > 0;
+  const urutanRaw = Number(v.urutan);
   const urutan = Number.isInteger(urutanRaw) && urutanRaw > 0 ? Math.min(urutanRaw, 999) : await nextUrutan(bulan, divisi);
   const input = {
     bulan,
     divisi,
     urutan,
     matriks,
-    norm: clean(field(fd, 'norm'), 200),
-    result: clean(field(fd, 'result'), 200),
-    argument: clean(field(fd, 'argument'), 1000),
-    koreksi: clean(field(fd, 'koreksi'), 1000),
+    norm: clean(v.norm ?? '', 200),
+    result: clean(v.result ?? '', 200),
+    argument: clean(v.argument ?? '', 1000),
+    koreksi: clean(v.koreksi ?? '', 1000),
   };
-  if (editing) {
-    if (!(await updateMatriks(id, input, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  } else await createMatriks([input], me.username);
+  if (id) {
+    if (!(await updateMatriks(id, input, me.username))) return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id, urutan };
+  }
+  const newId = await createOneMatriks(input, me.username);
   refresh();
-  return { ok: `Matriks "${matriks.slice(0, 40)}" (${divisiLabel(divisi)}) tersimpan.` };
+  return { id: newId, urutan };
 }
 
-export async function deleteMatriksAction(fd: FormData) {
+export async function deleteMatriksRow(id: number): Promise<void> {
   await requireUser();
-  const id = Number(field(fd, 'id'));
-  if (!Number.isInteger(id) || id <= 0) return;
-  await deleteMatriks(id);
+  if (Number.isInteger(id) && id > 0) await deleteMatriks(id);
   refresh();
 }
 

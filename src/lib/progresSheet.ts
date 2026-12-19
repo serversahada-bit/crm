@@ -22,8 +22,13 @@ export interface CosDay {
 }
 
 /** data_cos_harian satu bulan: "tanggal|kode produk" -> angka. Kosong bila file Progres bulan itu belum diimpor. */
-export async function loadCosDaily(month: string): Promise<Map<string, CosDay>> {
+export function loadCosDaily(month: string): Promise<Map<string, CosDay>> {
   const [from, to] = monthRange(month);
+  return loadCosRange(from, to);
+}
+
+/** Data COS harian (file Progres) tanggal from..to. */
+export async function loadCosRange(from: string, to: string): Promise<Map<string, CosDay>> {
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT tanggal, produk, spend_sales_promotion AS sp, omset_crm FROM data_cos_harian
       WHERE jenis = 'DATA' AND tanggal BETWEEN ? AND ?`,

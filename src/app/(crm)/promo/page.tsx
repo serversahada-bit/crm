@@ -1,11 +1,13 @@
 import { Suspense } from 'react';
+import { rangeQuery, readRange, thisMonth } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import { Download, Gift, Package, Truck, Wallet } from 'lucide-react';
 import { getDataset } from '@/lib/dataset';
-import { GiftRekap, monthParam, promoReport, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
+import { GiftRekap, todayWib, promoReport, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
-import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { formatCompactRupiah, formatDate, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
@@ -29,20 +31,19 @@ const dash = (n: number, fmt = formatNumber) => (n ? fmt(n) : <span className="m
 async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await connection(); // dihitung per request: memakai tanggal hari ini
   const sp = await searchParams;
-  const month = monthParam(param(sp, 'bulan'));
+  const range = readRange(sp, thisMonth(todayWib()));
   const produk = REPORT_PRODUCTS.some((p) => p.code === param(sp, 'produk')) ? param(sp, 'produk') : '';
-  const r = await promoReport(await getDataset(), month, produk);
+  const r = await promoReport(await getDataset(), range, produk);
   const t = r.total;
   const hasSp = r.totalSalesPromotion > 0;
   const kirim = t.ongkir + t.fee; // ongkir + biaya penanganan COD
 
   return (
     <>
+      <RangeFilter path="/promo" sp={sp} range={range} today={todayWib()} />
       <Form action="" className="filter-bar">
-        <label className="field">
-          <span>Bulan</span>
-          <AutoSubmitInput type="month" name="bulan" defaultValue={month} />
-        </label>
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <label className="field">
           <span>Produk</span>
           <AutoSubmitSelect name="produk" defaultValue={produk}>
@@ -54,7 +55,7 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
             ))}
           </AutoSubmitSelect>
         </label>
-        <a className="btn-ghost filter-action" href={`/api/export/promo?bulan=${month}${produk ? `&produk=${produk}` : ''}`}>
+        <a className="btn-ghost filter-action" href={`/api/export/promo?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
           <Download size={15} /> Export Excel
         </a>
       </Form>
@@ -217,7 +218,7 @@ function GiftTable({ title, description, rows }: { title: string; description: s
   return (
     <Card title={title} description={description}>
       {rows.length === 0 ? (
-        <p className="muted-small">Tidak ada di bulan ini.</p>
+        <p className="muted-small">Tidak ada di rentang ini.</p>
       ) : (
         <div className="table-wrapper">
           <table className="data-table compact crm-result">

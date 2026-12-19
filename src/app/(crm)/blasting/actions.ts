@@ -3,19 +3,14 @@
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
 import { BlastInput, createBlast, deleteBlast, updateBlast } from '@/lib/blasting';
-import { blastProductLabel, isBlastProduct, isBlastType, TIME_RE } from '@/lib/blastingForm';
+import { isBlastProduct, isBlastType, TIME_RE } from '@/lib/blastingForm';
 import { DATE_RE, parseMoney } from '@/lib/promoForm';
-import { field, FormState } from '@/lib/userForm';
-import { formatDate } from '@/utils/formatters';
+import { field } from '@/lib/userForm';
+import { toFormData } from '@/lib/sheetCells';
 
 // Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
 
 const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').slice(0, max);
-
-function readId(fd: FormData): number {
-  const id = Number(field(fd, 'id'));
-  return Number.isInteger(id) && id > 0 ? id : 0;
-}
 
 function readInput(fd: FormData): BlastInput | string {
   const tanggal = field(fd, 'tanggal');
@@ -55,22 +50,23 @@ function readInput(fd: FormData): BlastInput | string {
   };
 }
 
-/** Tambah (tanpa id) atau ubah (dengan id) satu kegiatan blasting. */
-export async function saveBlast(_prev: FormState, fd: FormData): Promise<FormState> {
+/** Simpan satu baris tabel jadwal blasting: tambah (id null) atau ubah. Isian memakai nama field form lama. */
+export async function saveBlastRow(id: number | null, values: Record<string, string>): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
-  const input = readInput(fd);
+  const input = readInput(toFormData(values));
   if (typeof input === 'string') return { error: input };
-  const id = readId(fd);
-  if (id && !(await updateBlast(id, input, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  if (!id) await createBlast(input, me.username);
+  if (id) {
+    if (!(await updateBlast(id, input, me.username))) return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id };
+  }
+  const newId = await createBlast(input, me.username);
   refresh();
-  return { ok: `Blast ${input.cs} - ${blastProductLabel(input.produk)} ${formatDate(input.tanggal)} tersimpan.` };
+  return { id: newId };
 }
 
-export async function deleteBlastAction(fd: FormData) {
+export async function deleteBlastRow(id: number): Promise<void> {
   await requireUser();
-  const id = readId(fd);
-  if (!id) return;
-  await deleteBlast(id);
+  if (Number.isInteger(id) && id > 0) await deleteBlast(id);
   refresh();
 }

@@ -2,7 +2,8 @@
 
 import { refresh } from 'next/cache';
 import { requireAdmin, requireUser } from '@/lib/auth';
-import { addTask, findTask, isPeriode, PERIODES, removeTask, setCheck, updateTask } from '@/lib/checklist';
+import { isAdminRole } from '@/lib/roles';
+import { addTask, findTask, isPeriode, removeTask, setCheck, updateTask } from '@/lib/checklist';
 import { createAktivitas, deleteAktivitas, replaceImported, updateAktivitas } from '@/lib/aktivitas';
 import { AktivitasInput, isAktivitasStatus, parseAktivitasSheet } from '@/lib/aktivitasForm';
 import { TIME_RE } from '@/lib/blastingForm';
@@ -18,48 +19,54 @@ function validDate(tanggal: string): boolean {
   return DATE_RE.test(tanggal) && tanggal >= '2020-01-01' && tanggal <= '2100-12-31';
 }
 
-function readInput(fd: FormData): AktivitasInput | string {
-  const tanggal = field(fd, 'tanggal');
+function readFields(get: (name: string) => string): AktivitasInput | string {
+  const tanggal = get('tanggal');
   if (!validDate(tanggal)) return 'Tanggal wajib diisi.';
-  const nama = clean(field(fd, 'nama'), 100).toUpperCase();
+  const nama = clean(get('nama'), 100).toUpperCase();
   if (!nama) return 'Nama wajib diisi.';
-  const aktivitas = clean(field(fd, 'aktivitas'), 500);
+  const aktivitas = clean(get('aktivitas'), 500);
   if (!aktivitas) return 'Aktivitas wajib diisi.';
-  const status = field(fd, 'status');
+  const status = get('status');
   if (!isAktivitasStatus(status)) return 'Pilih status.';
-  const mulai = field(fd, 'mulai');
-  const selesai = field(fd, 'selesai');
+  const mulai = get('mulai');
+  const selesai = get('selesai');
   if ((mulai && !TIME_RE.test(mulai)) || (selesai && !TIME_RE.test(selesai))) return 'Format jam tidak valid.';
   if (mulai && selesai && selesai < mulai) return 'Jam selesai tidak boleh sebelum jam mulai.';
   return {
     tanggal,
     nama,
-    posisi: clean(field(fd, 'posisi'), 50).toUpperCase(),
+    posisi: clean(get('posisi'), 50).toUpperCase(),
     aktivitas,
     status,
     mulai,
     selesai,
-    remarks: clean(field(fd, 'remarks'), 1000),
-    feedback: clean(field(fd, 'feedback'), 500),
+    remarks: clean(get('remarks'), 1000),
+    feedback: clean(get('feedback'), 500),
   };
 }
 
-/** Tambah (tanpa id) atau ubah (dengan id) satu aktivitas. */
-export async function saveAktivitas(_prev: FormState, fd: FormData): Promise<FormState> {
+export type GridRowInput = Partial<Record<'tanggal' | 'nama' | 'posisi' | 'aktivitas' | 'status' | 'mulai' | 'selesai' | 'remarks' | 'feedback', string>> & {
+  id?: number | null;
+};
+
+/** Simpan satu baris dari tabel isian (seperti spreadsheet): tanpa id = baris baru, dengan id = ubah. */
+export async function saveAktivitasRow(row: GridRowInput): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
-  const input = readInput(fd);
+  const input = readFields((name) => String(row[name as keyof GridRowInput] ?? '').trim());
   if (typeof input === 'string') return { error: input };
-  const id = Number(field(fd, 'id'));
+  const id = Number(row.id);
   if (Number.isInteger(id) && id > 0) {
-    if (!(await updateAktivitas(id, input, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  } else await createAktivitas([input], me.username);
+    if (!(await updateAktivitas(id, input, me.username))) return { error: 'Baris ini sudah dihapus orang lain.' };
+    refresh();
+    return { id };
+  }
+  const newId = await createAktivitas([input], me.username);
   refresh();
-  return { ok: `Aktivitas ${input.nama} (${formatDate(input.tanggal)}) tersimpan.` };
+  return { id: newId };
 }
 
-export async function deleteAktivitasAction(fd: FormData) {
+export async function deleteAktivitasRow(id: number): Promise<void> {
   await requireUser();
-  const id = Number(field(fd, 'id'));
   if (!Number.isInteger(id) || id <= 0) return;
   await deleteAktivitas(id);
   refresh();
@@ -86,49 +93,37 @@ export async function toggleTaskAction(fd: FormData) {
   const taskId = Number(field(fd, 'tugas'));
   const nama = field(fd, 'nama').toUpperCase();
   if (!validDate(tanggal) || !Number.isInteger(taskId) || taskId <= 0 || !nama) return;
-  if (me.role !== 'admin' && (me.namaCs ?? '').toUpperCase() !== nama) return;
+  if (!isAdminRole(me.role) && (me.namaCs ?? '').toUpperCase() !== nama) return;
   const task = await findTask(taskId);
   if (!task) return;
   await setCheck(tanggal, task, nama, field(fd, 'done') === '1', me.username);
   refresh();
 }
 
-/** Nama orang dari checkbox `untuk` + isian bebas `untuk_lain` (dipisah koma), huruf besar, tanpa duplikat. */
-function readUntuk(fd: FormData): string[] {
-  const picked = fd.getAll('untuk').map(String);
-  const typed = field(fd, 'untuk_lain').split(/[,;\n]+/);
-  return [...new Set([...picked, ...typed].map((n) => clean(n.replace(/\|/g, ' '), 100).toUpperCase()).filter(Boolean))].sort();
-}
-
 /**
- * Admin menambah (tanpa id) atau mengubah (dengan id) tugas rutin: untuk semua orang atau beberapa orang tertentu,
- * periode harian / pekanan / bulanan.
+ * Admin menambah (id null) atau mengubah satu tugas rutin dari tabel lembar kerja.
+ * `untuk` kosong = semua orang, selain itu nama orang (huruf besar).
  */
-export async function saveTaskAction(_prev: FormState, fd: FormData): Promise<FormState> {
+export async function saveTaskRow(row: { id: number | null; tugas: string; periode: string; untuk: string[] }): Promise<{ id?: number; error?: string }> {
   const me = await requireAdmin();
-  const tugas = clean(field(fd, 'tugas'), 300);
+  const tugas = clean(row.tugas, 300);
   if (!tugas) return { error: 'Tugas wajib diisi.' };
-  const periode = field(fd, 'periode');
-  if (!isPeriode(periode)) return { error: 'Pilih periode tugas.' };
-  const untuk = field(fd, 'mode') === 'pilih' ? readUntuk(fd) : [];
-  if (field(fd, 'mode') === 'pilih' && !untuk.length) return { error: 'Centang minimal satu orang, atau pilih "Semua orang".' };
+  if (!isPeriode(row.periode)) return { error: 'Pilih periode tugas.' };
+  const untuk = [...new Set(row.untuk.map((n) => clean(n.replace(/\|/g, ' '), 100).toUpperCase()).filter(Boolean))].sort();
   if (untuk.join('|').length > 1000) return { error: 'Terlalu banyak orang untuk satu tugas.' };
-
-  const id = Number(field(fd, 'id'));
-  const editing = Number.isInteger(id) && id > 0;
-  if (editing) {
-    if (!(await updateTask(id, untuk, tugas, periode))) return { error: 'Tugas ini sudah dihapus. Tutup lalu tambah ulang.' };
-  } else await addTask(untuk, tugas, periode, me.username);
+  if (row.id) {
+    if (!(await updateTask(row.id, untuk, tugas, row.periode))) return { error: 'Tugas ini sudah dihapus. Muat ulang halaman.' };
+    refresh();
+    return { id: row.id };
+  }
+  const id = await addTask(untuk, tugas, row.periode, me.username);
   refresh();
-  const label = PERIODES.find((p) => p.value === periode)!.label.toLowerCase();
-  const who = untuk.length ? untuk.join(', ') : 'semua orang';
-  return { ok: `Tugas ${label} "${tugas}" ${editing ? 'diubah' : 'ditambahkan'} untuk ${who}.` };
+  return { id };
 }
 
-export async function removeTaskAction(fd: FormData) {
+/** Tugas dinonaktifkan; centang di hari-hari sebelumnya tetap tersimpan. */
+export async function deleteTaskRow(id: number): Promise<void> {
   await requireAdmin();
-  const id = Number(field(fd, 'id'));
-  if (!Number.isInteger(id) || id <= 0) return;
-  await removeTask(id);
+  if (Number.isInteger(id) && id > 0) await removeTask(id);
   refresh();
 }

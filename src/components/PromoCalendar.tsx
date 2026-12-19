@@ -121,7 +121,7 @@ export function UpcomingPromos({ records, today }: { records: JadwalPromoRecord[
   if (!list.length) {
     return (
       <p className="muted-small">
-        Belum ada jadwal promo bulan ini. <Link className="link" href="/jadwal-promo">Upload jadwal →</Link>
+        Belum ada jadwal promo bulan ini. <Link className="link" href="/jadwal-promo/tabel">Isi di Tabel Jadwal →</Link>
       </p>
     );
   }

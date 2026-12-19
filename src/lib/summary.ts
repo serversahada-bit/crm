@@ -57,8 +57,8 @@ export function warmSummaries(ds: Dataset) {
   if (!view) return;
   monthlyCustomers(view);
   rfmSummary(view);
-  cohortSummary(ds, view, '', '');
-  sourceComparison(ds, view, '');
+  cohortSummary(ds, view, null, '');
+  sourceComparison(ds, view, null);
   filterCustomers(view, readCustomerFilters({}));
 }
 

@@ -51,16 +51,17 @@ export function BlastHistory({ records, today, sp, days }: { records: BlastRecor
     .map((g) => ({ ...g, dates: [...new Set(g.dates)].sort().reverse() }))
     .sort((a, b) => (a.last.tanggal < b.last.tanggal ? -1 : a.last.tanggal > b.last.tanggal ? 1 : a.cs.localeCompare(b.cs)));
   const stale = rows.filter((r) => daysBetween(r.last.tanggal, today) > 7).length;
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - (days - 1) * 86_400_000).toISOString().slice(0, 10);
 
   return (
     <section className="table-card">
       <Form action="" className="filter-bar boxed">
-        {/* filter bulan tabel jadwal di bawah tetap dipertahankan */}
-        {typeof sp.bulan === 'string' && <input type="hidden" name="bulan" value={sp.bulan} />}
+        {/* rentang tanggal (filter dari-sampai di atas) tetap dipertahankan */}
+        {['dari', 'sampai'].map((k) => typeof sp[k] === 'string' && <input key={k} type="hidden" name={k} value={sp[k] as string} />)}
         <div className="blast-history-title">
           <strong>Riwayat Blast per Data</strong>
           <span className="muted-small">
-            {days} hari terakhir · paling lama tidak di-blast di atas{stale ? ` · ${formatNumber(stale)} data > 7 hari belum di-blast lagi` : ''}
+            {days} hari ({formatDate(from)} - {formatDate(today)}) · paling lama tidak di-blast di atas{stale ? ` · ${formatNumber(stale)} data > 7 hari belum di-blast lagi` : ''}
           </span>
         </div>
         <label className="field">
@@ -87,7 +88,7 @@ export function BlastHistory({ records, today, sp, days }: { records: BlastRecor
         </label>
       </Form>
       {rows.length === 0 ? (
-        <div className="empty">Belum ada blasting dalam {days} hari terakhir{cs ? ` untuk ${cs}` : ''}.</div>
+        <div className="empty">Belum ada blasting dalam rentang ini{cs ? ` untuk ${cs}` : ''}.</div>
       ) : (
         <div className="table-wrapper">
           <table className="data-table compact crm-result">
@@ -111,7 +112,7 @@ export function BlastHistory({ records, today, sp, days }: { records: BlastRecor
                   </td>
                   <td className="nowrap">{blastProductLabel(r.produk)}</td>
                   <td>
-                    <Link className="link" href={withParams('/blasting', sp, { riwayat_cs: r.cs })}>
+                    <Link className="link" href={withParams('/blasting/riwayat', sp, { riwayat_cs: r.cs })}>
                       {r.cs}
                     </Link>
                   </td>

@@ -1,13 +1,17 @@
 import { Suspense } from 'react';
+import { START_DATE } from '@/lib/config';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { readRange } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import Form from 'next/form';
 import { CalendarRange, Hourglass, Repeat, ShoppingCart } from 'lucide-react';
 import { CohortRow, cohortSummary, sourceComparison } from '@/lib/cohort';
-import { dataYears, getView, monthLabel } from '@/lib/dataset';
+import { getView, monthLabel } from '@/lib/dataset';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, HBars, Kpi, LoadingBlock, PageHeader, ProductSelect, StackedBars } from '@/components/ui';
-import { formatDays, formatNumber, formatPercent } from '@/utils/formatters';
+import { formatDate, formatDays, formatNumber, formatPercent } from '@/utils/formatters';
 
 export default function CohortPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
@@ -35,34 +39,31 @@ function heat(ratio: number): string {
 async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
-  const tahun = param(sp, 'tahun');
+  // Rentang customer baru (order pertama); tautan lama ?tahun=2025 dibaca sebagai tahun itu. Default semua data.
+  const today = todayWib();
+  const legacyYear = /^\d{4}$/.test(param(sp, 'tahun')) ? param(sp, 'tahun') : '';
+  const range = readRange(sp, legacyYear ? { dari: `${legacyYear}-01-01`, sampai: `${legacyYear}-12-31` } : { dari: START_DATE, sampai: today });
+  const all = range.dari <= START_DATE && range.sampai >= today;
+  const cohortRange = all ? null : range;
   const sumber = param(sp, 'sumber');
   const tampil = param(sp, 'tampil', 'persen');
   const metric = METRIC_OF[tampil] ?? null;
   const { ds, view } = await getView(produk);
 
   // Tahun & sumber berlaku untuk semua angka di halaman ini, bukan hanya tabel cohort. Hasilnya di-cache.
-  const { cohort, life } = cohortSummary(ds, view, tahun, sumber);
+  const { cohort, life } = cohortSummary(ds, view, cohortRange, sumber);
   const curve = cohort.average.slice(1, 25);
   const sumberLabel = CUSTOMER_SOURCES.find((s) => s.value === sumber)?.label;
-  const periodLabel = tahun ? `customer baru ${tahun}` : '2023 - sekarang';
-  const bySource = sourceComparison(ds, view, tahun);
+  const periodLabel = cohortRange ? `customer baru ${formatDate(range.dari)} - ${formatDate(range.sampai)}` : '2023 - sekarang';
+  const bySource = sourceComparison(ds, view, cohortRange);
 
   return (
     <>
+      <RangeFilter path="/cohort" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['tahun']} note="customer baru (order pertama) di rentang ini" />
       <Form action="" className="filter-bar">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
-        <label className="field">
-          <span>Tahun cohort</span>
-          <AutoSubmitSelect name="tahun" defaultValue={tahun}>
-            <option value="">Semua (2023 - sekarang)</option>
-            {dataYears(ds).map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
         <label className="field">
           <span>Sumber customer</span>
           <AutoSubmitSelect name="sumber" defaultValue={sumber}>

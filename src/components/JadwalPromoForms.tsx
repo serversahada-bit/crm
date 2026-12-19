@@ -1,66 +1,41 @@
 'use client';
 
-import { useActionState, useState } from 'react';
-import Form from 'next/form';
-import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { deleteJadwalPromoAction, saveJadwalPromo, uploadJadwalPromo } from '@/app/(crm)/jadwal-promo/actions';
-import { JadwalPromoRecord, JP_PRODUCTS, jpProductLabel, JpProduct, promoUpsell, sumCapaian, VALUE_CREATION } from '@/lib/jadwalPromoForm';
-import { parseMoney } from '@/lib/promoForm';
-import type { FormState } from '@/lib/userForm';
-import { formatDate, formatNumber } from '@/utils/formatters';
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
+import { AlertCircle, Check, Download, FileSpreadsheet, Loader2, Search, Trash2, Upload } from 'lucide-react';
+import { deletePromoRow, savePromoRow, uploadJadwalPromo } from '@/app/(crm)/jadwal-promo/actions';
+import { JadwalPromoRecord, JP_PRODUCTS, jpProductLabel, JpProduct, parseProducts, promoUpsell, VALUE_CREATION } from '@/lib/jadwalPromoForm';
+import { parseMoney, parseSheetDate, splitSheetLine } from '@/lib/promoForm';
+import { formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
 
-const num = (n: number | null) => (n ? formatNumber(n) : '');
-const cell = (n: number) => (n ? formatNumber(n) : <span className="muted-small">-</span>);
-const upText = (v: { alamat: number; box: number }) => {
-  const up = promoUpsell(v);
-  return up === null ? '' : formatNumber(up, 2);
-};
-
 type Filter<T extends string> = 'all' | T;
 
-/** Halaman CRUD jadwal promo: rekap capaian per produk, tabel promo per tanggal, popup tambah/edit. */
-export function JadwalPromoManager({ month, records, defaultTanggal }: { month: string; records: JadwalPromoRecord[]; defaultTanggal: string }) {
-  const [produk, setProduk] = useState<Filter<JpProduct>>('all');
+/** Sub menu "Tabel Jadwal": filter produk / cari, upload & export, lalu tabel promo yang langsung diisi seperti spreadsheet. */
+export function JadwalPromoManager({
+  month,
+  records,
+  initialProduk,
+  today,
+  exportQuery,
+}: {
+  month: string;
+  records: JadwalPromoRecord[];
+  initialProduk: Filter<JpProduct>;
+  today: string; // "YYYY-MM-DD" (WIB)
+  exportQuery: string; // rentang tanggal untuk tombol Export
+}) {
+  const [produk, setProduk] = useState<Filter<JpProduct>>(initialProduk);
   const [query, setQuery] = useState('');
-  const [editor, setEditor] = useState<{ record: JadwalPromoRecord | null; key: number } | null>(null);
-  const [flash, setFlash] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadKey, setUploadKey] = useState(0);
-
-  const q = query.trim().toLowerCase();
-  const shown = records.filter(
-    (r) => (produk === 'all' || r.produk === produk) && (!q || `${r.promo} ${r.program} ${r.peruntukan} ${r.keterangan} ${r.evaluasi}`.toLowerCase().includes(q)),
-  );
-  const rekap = JP_PRODUCTS.map((p) => {
-    const list = records.filter((r) => r.produk === p.code);
-    return { ...p, count: list.length, ...sumCapaian(list) };
-  }).filter((p) => p.count);
-  const total = sumCapaian(rekap);
-
-  const openEditor = (record: JadwalPromoRecord | null) => {
-    setFlash('');
-    setEditor({ record, key: Date.now() });
-  };
+  const sorted = useMemo(() => sortFromToday(records, today), [records, today]);
 
   return (
     <>
-      <section className="table-card">
+      <PromoSheet month={month} records={sorted} produk={produk} query={query} today={today}>
         <div className="filter-bar boxed promo-toolbar">
-          <Form action="" className="filter-bar">
-            <label className="field">
-              <span>Bulan</span>
-              <input
-                className="input-text"
-                type="month"
-                name="bulan"
-                defaultValue={month}
-                required
-                onChange={(e) => e.currentTarget.value && e.currentTarget.form?.requestSubmit()}
-              />
-            </label>
-          </Form>
           <label className="field">
             <span>Produk</span>
             <select className="dropdown-select" value={produk} onChange={(e) => setProduk(e.currentTarget.value as Filter<JpProduct>)}>
@@ -72,7 +47,7 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
               ))}
             </select>
           </label>
-          <label className="field">
+          <label className="field grow">
             <span>Cari</span>
             <div className="input-icon">
               <Search size={15} />
@@ -90,335 +65,17 @@ export function JadwalPromoManager({ month, records, defaultTanggal }: { month: 
             >
               <Upload size={15} /> Upload File
             </button>
-            <a className="btn-ghost" href={`/api/export/jadwal-promo?bulan=${month}`}>
+            <a className="btn-ghost" href={`/api/export/jadwal-promo?${exportQuery}`}>
               <Download size={15} /> Export
             </a>
-            <button type="button" className="btn-primary-gradient" onClick={() => openEditor(null)}>
-              <Plus size={15} /> Tambah Promo
-            </button>
           </div>
         </div>
-
-        {flash && (
-          <div className="promo-flash">
-            <div className="form-msg ok" role="status">
-              {flash}
-            </div>
-          </div>
-        )}
-
-        <div className="table-toolbar">
-          <span>
-            <strong>Rekap capaian per produk</strong> · klik produk untuk menyaring
-          </span>
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table compact promo-table">
-            <thead>
-              <tr>
-                <th>Produk</th>
-                <th className="num">Promo</th>
-                <th className="num">Alamat</th>
-                <th className="num">Box</th>
-                <th className="num">Up Sell</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rekap.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="empty">
-                    Belum ada jadwal promo bulan ini.
-                  </td>
-                </tr>
-              )}
-              {rekap.map((p) => (
-                <tr key={p.code} className={produk === p.code ? 'row-highlight' : undefined}>
-                  <td>
-                    <button type="button" className="link strong" onClick={() => setProduk(produk === p.code ? 'all' : p.code)}>
-                      {p.label}
-                    </button>
-                  </td>
-                  <td className="num">{p.count}</td>
-                  <td className="num">{cell(p.alamat)}</td>
-                  <td className="num">{cell(p.box)}</td>
-                  <td className="num">{upText(p)}</td>
-                </tr>
-              ))}
-            </tbody>
-            {rekap.length > 0 && (
-              <tfoot>
-                <tr>
-                  <th>Total</th>
-                  <td className="num">{records.length}</td>
-                  <td className="num">{cell(total.alamat)}</td>
-                  <td className="num">{cell(total.box)}</td>
-                  <td className="num">{upText(total)}</td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </section>
-
-      <section className="table-card">
-        <div className="table-toolbar">
-          <span>
-            <strong>Jadwal promo</strong>
-            {produk !== 'all' && ` · ${jpProductLabel(produk)}`} · {shown.length} promo
-          </span>
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table compact promo-table">
-            <thead>
-              <tr>
-                <th>Mulai Blast</th>
-                <th>Produk</th>
-                <th>Jenis / Hadiah Promo</th>
-                <th>Peruntukan</th>
-                <th className="num">Bonus</th>
-                <th className="num">Alamat</th>
-                <th className="num">Box</th>
-                <th className="num">Up Sell</th>
-                <th>Value Creation</th>
-                <th>Evaluasi</th>
-                <th className="num">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.length === 0 && (
-                <tr>
-                  <td colSpan={11} className="empty">
-                    Belum ada promo yang cocok. Klik <strong>Tambah Promo</strong>.
-                  </td>
-                </tr>
-              )}
-              {shown.map((r) => {
-                const label = `${jpProductLabel(r.produk)}: ${r.promo.slice(0, 40)}`;
-                return (
-                  <tr key={r.id}>
-                    <td className="nowrap strong">{r.tanggal ? formatDate(r.tanggal) : <span className="pill tone-info">All day</span>}</td>
-                    <td className="nowrap">{jpProductLabel(r.produk)}</td>
-                    <td className="respon-text">
-                      {r.promo}
-                      {r.program && <div className="muted-small">Program: {r.program}</div>}
-                      {r.jadwalDesain && <div className="muted-small">Desain & CW: {r.jadwalDesain}</div>}
-                    </td>
-                    <td className="respon-text">
-                      {r.peruntukan || <span className="muted-small">-</span>}
-                      {r.dataBulan && <div className="muted-small">Data: {r.dataBulan}</div>}
-                    </td>
-                    <td className="num nowrap">
-                      {r.jumlahBonus === null ? (
-                        <span className="muted-small">-</span>
-                      ) : (
-                        <>
-                          {formatNumber(r.jumlahBonus)}
-                          {r.sisaBonus !== null && <div className="muted-small" title="Sisa bonus dari bulan sebelumnya">sisa bln lalu {formatNumber(r.sisaBonus)}</div>}
-                        </>
-                      )}
-                    </td>
-                    <td className="num">{cell(r.alamat)}</td>
-                    <td className="num">{cell(r.box)}</td>
-                    <td className="num">{upText(r)}</td>
-                    <td>
-                      <div className="chip-list">
-                        {r.valueCreation.length ? r.valueCreation.map((v) => <span key={v} className="pill">{v}</span>) : <span className="muted-small">-</span>}
-                      </div>
-                    </td>
-                    <td className="respon-text">
-                      {r.evaluasi || <span className="muted-small">-</span>}
-                      {r.keterangan && <div className="muted-small">{r.keterangan}</div>}
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="icon-link" onClick={() => openEditor(r)} title="Edit" aria-label={`Edit promo ${label}`}>
-                          <Pencil size={15} />
-                        </button>
-                        <form
-                          action={deleteJadwalPromoAction}
-                          onSubmit={(e) => {
-                            if (!confirm(`Hapus promo ${label}?`)) e.preventDefault();
-                          }}
-                        >
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="icon-link danger" title="Hapus" aria-label={`Hapus promo ${label}`}>
-                            <Trash2 size={15} />
-                          </button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      </PromoSheet>
 
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Jadwal Promo">
         <UploadPromoForm key={uploadKey} month={month} />
       </Modal>
-      <Modal open={!!editor} onClose={() => setEditor(null)} title={editor?.record ? 'Edit Jadwal Promo' : 'Tambah Jadwal Promo'}>
-        {editor && (
-          <JadwalPromoForm
-            key={editor.key}
-            record={editor.record}
-            month={month}
-            defaultTanggal={defaultTanggal}
-            defaultProduk={produk === 'all' ? 'GM' : produk}
-            onCancel={() => setEditor(null)}
-            onSaved={(msg) => {
-              setEditor(null);
-              setFlash(msg);
-            }}
-          />
-        )}
-      </Modal>
     </>
-  );
-}
-
-function JadwalPromoForm({
-  record,
-  month,
-  defaultTanggal,
-  defaultProduk,
-  onCancel,
-  onSaved,
-}: {
-  record: JadwalPromoRecord | null;
-  month: string;
-  defaultTanggal: string;
-  defaultProduk: JpProduct;
-  onCancel: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const [allDay, setAllDay] = useState(record ? !record.tanggal : false);
-  const [alamat, setAlamat] = useState(num(record?.alamat ?? 0));
-  const [box, setBox] = useState(num(record?.box ?? 0));
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const result = await saveJadwalPromo(prev, fd);
-    if (result?.ok) onSaved(result.ok);
-    return result;
-  }, undefined);
-  const up = upText({ alamat: parseMoney(alamat), box: parseMoney(box) });
-
-  return (
-    <form action={action} className="auth-form">
-      {record && <input type="hidden" name="id" value={record.id} />}
-      <div className="form-row">
-        <label className="field">
-          <span>Tanggal Mulai Blast</span>
-          {allDay ? (
-            <input className="input-text" type="month" name="bulan" defaultValue={record?.bulan ?? month} required />
-          ) : (
-            <input className="input-text" type="date" name="tanggal" defaultValue={record?.tanggal || defaultTanggal} required />
-          )}
-        </label>
-        <label className="check-field promo-allday">
-          <input type="checkbox" name="all_day" value="1" checked={allDay} onChange={(e) => setAllDay(e.currentTarget.checked)} />
-          <span>Promo all day (berlaku sebulan, tanpa tanggal)</span>
-        </label>
-      </div>
-
-      <div className="field">
-        <span>{record ? 'Produk' : 'Produk (boleh pilih lebih dari satu)'}</span>
-        {record ? (
-          <select className="dropdown-select" name="produk" defaultValue={record.produk}>
-            {JP_PRODUCTS.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <div className="chip-list">
-            {JP_PRODUCTS.map((p) => (
-              <label key={p.code} className="check-field">
-                <input type="checkbox" name="produk" value={p.code} defaultChecked={p.code === defaultProduk} />
-                <span>{p.label}</span>
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <label className="field">
-        <span>Jenis / Hadiah Promo</span>
-        <textarea className="input-text" name="promo" rows={2} maxLength={300} defaultValue={record?.promo ?? ''} placeholder="mis. Promo beli 3 cashback 10.000 diskon ongkir" required />
-      </label>
-      <div className="form-row">
-        <label className="field">
-          <span>Program</span>
-          <input className="input-text" name="program" maxLength={200} defaultValue={record?.program ?? ''} placeholder="mis. Twindate, Pay day" />
-        </label>
-        <label className="field">
-          <span>Peruntukan</span>
-          <input className="input-text" name="peruntukan" maxLength={300} defaultValue={record?.peruntukan ?? ''} placeholder="mis. RO 1 all data (Okt 1-15)" />
-        </label>
-      </div>
-      <div className="form-row">
-        <label className="field">
-          <span>Data Bulan</span>
-          <input className="input-text" name="data_bulan" maxLength={100} defaultValue={record?.dataBulan ?? ''} placeholder="mis. Juli - September" />
-        </label>
-        <label className="field">
-          <span>Jadwal Order Desain & CW</span>
-          <input className="input-text" name="jadwal_desain" maxLength={200} defaultValue={record?.jadwalDesain ?? ''} />
-        </label>
-      </div>
-
-      <div className="promo-fields">
-        <label className="field">
-          <span>Jumlah Bonus</span>
-          <input className="input-text num" name="jumlah_bonus" inputMode="numeric" defaultValue={num(record?.jumlahBonus ?? null)} placeholder="-" />
-        </label>
-        <label className="field">
-          <span title="Sisa bonus dari bulan sebelumnya yang dibawa ke bulan ini">Sisa Bonus Bulan Lalu</span>
-          <input className="input-text num" name="sisa_bonus" inputMode="numeric" defaultValue={num(record?.sisaBonus ?? null)} placeholder="-" />
-        </label>
-        <label className="field">
-          <span>Capaian Alamat</span>
-          <input className="input-text num" name="alamat" inputMode="numeric" value={alamat} onChange={(e) => setAlamat(num(parseMoney(e.currentTarget.value)))} placeholder="0" />
-        </label>
-        <label className="field">
-          <span>Capaian Box</span>
-          <input className="input-text num" name="box" inputMode="numeric" value={box} onChange={(e) => setBox(num(parseMoney(e.currentTarget.value)))} placeholder="0" />
-        </label>
-        <div className="field">
-          <span>Up Sell</span>
-          <div className="nomor-day-note strong">{up || '-'}</div>
-        </div>
-      </div>
-
-      <div className="field">
-        <span>Value Creation</span>
-        <div className="chip-list">
-          {VALUE_CREATION.map((v) => (
-            <label key={v} className="check-field">
-              <input type="checkbox" name="value_creation" value={v} defaultChecked={record?.valueCreation.includes(v)} />
-              <span>{v}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-      <label className="field">
-        <span>Keterangan</span>
-        <input className="input-text" name="keterangan" maxLength={500} defaultValue={record?.keterangan ?? ''} />
-      </label>
-      <label className="field">
-        <span>Evaluasi</span>
-        <textarea className="input-text" name="evaluasi" rows={2} maxLength={500} defaultValue={record?.evaluasi ?? ''} placeholder="mis. BERHASIL, upsell 3,6 tercapai" />
-      </label>
-
-      <FormMessage state={state} />
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          Batal
-        </button>
-        <SubmitButton pending="Menyimpan...">{record ? 'Simpan perubahan' : 'Simpan'}</SubmitButton>
-      </div>
-    </form>
   );
 }
 
@@ -450,5 +107,550 @@ function UploadPromoForm({ month }: { month: string }) {
       <FormMessage state={state} />
       <SubmitButton pending="Mengupload...">Upload</SubmitButton>
     </form>
+  );
+}
+
+// ================= Tabel isian jadwal promo (seperti spreadsheet) =================
+
+type Col =
+  | 'tanggal'
+  | 'produk'
+  | 'promo'
+  | 'program'
+  | 'peruntukan'
+  | 'dataBulan'
+  | 'keterangan'
+  | 'jadwalDesain'
+  | 'jumlahBonus'
+  | 'sisaBonus'
+  | 'valueCreation'
+  | 'alamat'
+  | 'box'
+  | 'evaluasi';
+type TextCol = Exclude<Col, 'produk' | 'valueCreation'>;
+type Kind = 'tanggal' | 'produk' | 'area' | 'text' | 'num' | 'vc';
+
+/** Urutan kolom = template upload (Tanggal ... Value Creation), lalu capaian & evaluasi; jadi copy dari sheet bisa langsung ditempel. */
+const COLUMNS: { key: Col; label: string; className: string; kind: Kind; placeholder?: string; max?: number }[] = [
+  { key: 'tanggal', label: 'Mulai Blast', className: 'col-ptgl sticky-2', kind: 'tanggal', placeholder: 'tgl / All day' },
+  { key: 'produk', label: 'Produk', className: 'col-pproduk', kind: 'produk' },
+  { key: 'promo', label: 'Jenis / Hadiah Promo', className: 'col-ppromo', kind: 'area', placeholder: 'Ketik promo...', max: 300 },
+  { key: 'program', label: 'Program', className: 'col-pmid', kind: 'area', max: 200 },
+  { key: 'peruntukan', label: 'Peruntukan', className: 'col-pwide', kind: 'area', max: 300 },
+  { key: 'dataBulan', label: 'Data Bulan', className: 'col-pmid', kind: 'text', max: 100 },
+  { key: 'keterangan', label: 'Keterangan', className: 'col-pwide', kind: 'area', max: 500 },
+  { key: 'jadwalDesain', label: 'Jadwal Desain & CW', className: 'col-pmid', kind: 'area', max: 200 },
+  { key: 'jumlahBonus', label: 'Jumlah Bonus', className: 'col-pnum', kind: 'num' },
+  { key: 'sisaBonus', label: 'Sisa Bonus Bln Lalu', className: 'col-pnum', kind: 'num' },
+  { key: 'valueCreation', label: 'Value Creation', className: 'col-pvc', kind: 'vc' },
+  { key: 'alamat', label: 'Alamat', className: 'col-pnum', kind: 'num' },
+  { key: 'box', label: 'Box', className: 'col-pnum', kind: 'num' },
+  { key: 'evaluasi', label: 'Evaluasi', className: 'col-pwide', kind: 'area', max: 500 },
+];
+const BLANK_ROWS = 3;
+const VC_SHORT: Record<string, string> = { 'Ekonomis/Moneter': 'Ekonomis', Fungsi: 'Fungsi', Sosial: 'Sosial', Psikologi: 'Psikologi' };
+
+type RowState = 'idle' | 'dirty' | 'saving' | 'error';
+
+type PromoRow = Record<TextCol, string> & {
+  key: string;
+  id: number | null;
+  bulan: string;
+  produk: JpProduct;
+  valueCreation: string[];
+  state: RowState;
+  error: string;
+};
+
+let keySeq = 0;
+const newKey = () => `p${Date.now().toString(36)}${(keySeq++).toString(36)}`;
+const fmtInt = (v: string) => (v.trim() === '' ? '' : formatNumber(parseMoney(v)));
+const tglText = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : 'All day');
+/** Isian sel Mulai Blast -> "YYYY-MM-DD", '' (all day), atau null bila tidak terbaca. */
+function readTanggal(raw: string, month: string): string | null {
+  const s = raw.trim();
+  if (/^(all ?day|sebulan|full|-)$/i.test(s)) return '';
+  return parseSheetDate(s, month) ?? parseSheetDate(s.slice(0, 10));
+}
+const readVc = (raw: string) => VALUE_CREATION.filter((v) => raw.toLowerCase().includes(v.toLowerCase().split('/')[0].slice(0, 5)));
+
+/**
+ * Urutan tabel: promo hari ini paling atas, lalu yang akan datang (tanggal terdekat dulu), promo all day,
+ * lalu yang sudah lewat (terbaru dulu). Dalam satu tanggal tetap urut produk seperti dari server.
+ */
+function sortFromToday(records: JadwalPromoRecord[], today: string): JadwalPromoRecord[] {
+  const rank = (r: JadwalPromoRecord) => (r.tanggal === today ? 0 : !r.tanggal ? 2 : r.tanggal > today ? 1 : 3);
+  return records
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const ra = rank(a.r);
+      const rb = rank(b.r);
+      if (ra !== rb) return ra - rb;
+      if (a.r.tanggal !== b.r.tanggal) return (a.r.tanggal < b.r.tanggal ? -1 : 1) * (ra === 3 ? -1 : 1);
+      return a.i - b.i;
+    })
+    .map(({ r }) => r);
+}
+
+const fromRecord = (r: JadwalPromoRecord): PromoRow => ({
+  key: `id${r.id}`,
+  id: r.id,
+  bulan: r.bulan,
+  tanggal: tglText(r.tanggal),
+  produk: r.produk,
+  promo: r.promo,
+  program: r.program,
+  peruntukan: r.peruntukan,
+  dataBulan: r.dataBulan,
+  keterangan: r.keterangan,
+  jadwalDesain: r.jadwalDesain,
+  jumlahBonus: r.jumlahBonus === null ? '' : formatNumber(r.jumlahBonus),
+  sisaBonus: r.sisaBonus === null ? '' : formatNumber(r.sisaBonus),
+  alamat: r.alamat ? formatNumber(r.alamat) : '',
+  box: r.box ? formatNumber(r.box) : '',
+  valueCreation: r.valueCreation,
+  evaluasi: r.evaluasi,
+  state: 'idle',
+  error: '',
+});
+
+const blankRow = (month: string): PromoRow => ({
+  key: newKey(),
+  id: null,
+  bulan: month,
+  tanggal: '',
+  produk: 'GM',
+  promo: '',
+  program: '',
+  peruntukan: '',
+  dataBulan: '',
+  keterangan: '',
+  jadwalDesain: '',
+  jumlahBonus: '',
+  sisaBonus: '',
+  alamat: '',
+  box: '',
+  valueCreation: [],
+  evaluasi: '',
+  state: 'idle',
+  error: '',
+});
+
+const TEXT_KEYS = COLUMNS.filter((c) => c.kind !== 'produk' && c.kind !== 'vc').map((c) => c.key as TextCol);
+/** Baris kosong = belum disimpan dan belum ada isian selain tanggal / produk. */
+const isBlank = (r: PromoRow) => !r.id && TEXT_KEYS.every((k) => k === 'tanggal' || !r[k].trim()) && !r.valueCreation.length;
+const sameContent = (a: PromoRow, b: PromoRow) =>
+  TEXT_KEYS.every((k) => a[k] === b[k]) && a.produk === b.produk && a.valueCreation.join('|') === b.valueCreation.join('|');
+
+function withBlanks(rows: PromoRow[], month: string): PromoRow[] {
+  let trailing = 0;
+  for (let i = rows.length - 1; i >= 0 && isBlank(rows[i]); i--) trailing++;
+  return trailing >= BLANK_ROWS ? rows : [...rows, ...Array.from({ length: BLANK_ROWS - trailing }, () => blankRow(month))];
+}
+
+function PromoSheet({
+  month,
+  records,
+  produk,
+  query,
+  today,
+  children,
+}: {
+  month: string;
+  records: JadwalPromoRecord[];
+  produk: Filter<JpProduct>;
+  query: string;
+  today: string;
+  children?: React.ReactNode;
+}) {
+  const [rows, setRowsState] = useState<PromoRow[]>(() => withBlanks(records.map(fromRecord), month));
+  const rowsRef = useRef(rows);
+  const setRows = (next: PromoRow[]) => {
+    rowsRef.current = withBlanks(next, month);
+    setRowsState(rowsRef.current);
+  };
+  const patch = (key: string, p: Partial<PromoRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  const inflight = useRef(new Set<string>());
+  const again = useRef(new Set<string>());
+  const deleted = useRef(new Set<number>());
+  const gridRef = useRef<HTMLTableSectionElement>(null);
+  const focusValue = useRef('');
+
+  // Data terbaru dari server: baris yang sedang tidak diedit ikut diperbarui.
+  useEffect(() => {
+    const server = new Map(records.map((r) => [r.id, r]));
+    const local = new Set<number>();
+    const merged: PromoRow[] = [];
+    for (const row of rowsRef.current) {
+      if (row.id === null) {
+        merged.push(row);
+        continue;
+      }
+      local.add(row.id);
+      const rec = server.get(row.id);
+      if (row.state !== 'idle') merged.push(row);
+      else if (rec) merged.push({ ...fromRecord(rec), key: row.key });
+      // idle & tidak ada di server = dihapus orang lain / pindah bulan
+    }
+    const added = records.filter((r) => !local.has(r.id) && !deleted.current.has(r.id)).map(fromRecord);
+    if (added.length) {
+      const firstBlank = merged.findIndex((r) => r.id === null && isBlank(r));
+      merged.splice(firstBlank === -1 ? merged.length : firstBlank, 0, ...added);
+    }
+    rowsRef.current = withBlanks(merged, month);
+    setRowsState(rowsRef.current);
+  }, [records, month]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (rowsRef.current.some((r) => r.state === 'dirty' || r.state === 'saving')) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  function edit(key: string, p: Partial<PromoRow>) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row) return;
+    let next: PromoRow = { ...row, ...p, state: 'dirty', error: '' };
+    // Baris baru mulai diisi saat tabel disaring per produk: produknya ikut filter.
+    if (isBlank(row) && !isBlank(next) && produk !== 'all' && !('produk' in p) && row.produk === 'GM') next = { ...next, produk };
+    if (isBlank(next)) next.state = 'idle';
+    patch(key, next);
+  }
+
+  async function save(key: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row || row.state !== 'dirty' || isBlank(row)) return;
+    if (inflight.current.has(key)) {
+      again.current.add(key);
+      return;
+    }
+    const tanggal = readTanggal(row.tanggal, row.bulan);
+    if (!row.id && (!row.tanggal.trim() || !row.promo.trim())) {
+      // Baris baru belum lengkap: tunggu sampai Mulai Blast & Promo terisi.
+      patch(key, { error: !row.tanggal.trim() ? 'Isi Mulai Blast (tanggal, atau "All day") supaya baris ini tersimpan.' : 'Isi Jenis / Hadiah Promo supaya baris ini tersimpan.' });
+      return;
+    }
+    if (tanggal === null) {
+      patch(key, { state: 'error', error: 'Mulai Blast tidak terbaca. Contoh: 05/12/2026, 5 Des, 5, atau All day.' });
+      return;
+    }
+    const sent = row;
+    inflight.current.add(key);
+    patch(key, { state: 'saving', error: '' });
+    let result: { id?: number; error?: string };
+    try {
+      result = await savePromoRow({
+        id: row.id,
+        bulan: row.bulan,
+        tanggal,
+        produk: row.produk,
+        promo: row.promo,
+        program: row.program,
+        peruntukan: row.peruntukan,
+        dataBulan: row.dataBulan,
+        keterangan: row.keterangan,
+        jadwalDesain: row.jadwalDesain,
+        jumlahBonus: row.jumlahBonus,
+        sisaBonus: row.sisaBonus,
+        alamat: row.alamat,
+        box: row.box,
+        valueCreation: row.valueCreation,
+        evaluasi: row.evaluasi,
+      });
+    } catch {
+      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+    }
+    inflight.current.delete(key);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    const changed = !sameContent(now, sent);
+    if (result.error) patch(key, { state: changed ? 'dirty' : 'error', error: result.error });
+    else
+      patch(key, {
+        id: result.id ?? now.id,
+        tanggal: changed ? now.tanggal : tglText(tanggal),
+        bulan: tanggal ? tanggal.slice(0, 7) : now.bulan,
+        state: changed ? 'dirty' : 'idle',
+        error: '',
+      });
+    if (again.current.delete(key) || changed) void save(key);
+  }
+
+  async function remove(row: PromoRow) {
+    if (row.id && !confirm(`Hapus promo ${jpProductLabel(row.produk)}: ${row.promo.slice(0, 40)}?`)) return;
+    setRows(rowsRef.current.filter((r) => r.key !== row.key));
+    if (row.id) {
+      deleted.current.add(row.id);
+      try {
+        await deletePromoRow(row.id);
+      } catch {
+        alert('Gagal menghapus. Muat ulang halaman lalu coba lagi.');
+      }
+    }
+  }
+
+  // ----- tampilan -----
+  const todayText = tglText(today);
+  const q = query.trim().toLowerCase();
+  const matches = (r: PromoRow) =>
+    (produk === 'all' || r.produk === produk) && (!q || `${r.promo} ${r.program} ${r.peruntukan} ${r.keterangan} ${r.evaluasi}`.toLowerCase().includes(q));
+  // Baris kosong / yang sedang diedit tetap tampil walau tidak cocok filter, supaya tidak hilang saat diketik.
+  const visible = rows.filter((r) => r.id === null || r.state !== 'idle' || matches(r));
+  const savedCount = visible.filter((r) => r.id !== null).length;
+  const unsaved = rows.filter((r) => r.state === 'dirty' || r.state === 'saving').length;
+  const errors = rows.filter((r) => r.state === 'error').length;
+
+  const focusCell = (rowIdx: number, colIdx: number) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${rowIdx}-${colIdx}"]`);
+    el?.focus();
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select();
+  };
+
+  function onKeyDown(e: KeyboardEvent<HTMLElement>, rowIdx: number, colIdx: number, key: string, col: Col) {
+    const isSelect = e.currentTarget instanceof HTMLSelectElement;
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isSelect) {
+      e.preventDefault();
+      void save(key);
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowDown' && !isSelect) {
+      e.preventDefault();
+      focusCell(rowIdx + 1, colIdx);
+    } else if (e.key === 'ArrowUp' && !isSelect) {
+      e.preventDefault();
+      focusCell(rowIdx - 1, colIdx);
+    } else if (e.key === 'Escape' && col !== 'produk' && col !== 'valueCreation') {
+      edit(key, { [col]: focusValue.current });
+      (e.currentTarget as HTMLElement).blur();
+    }
+  }
+
+  /** Tempel beberapa sel sekaligus dari Google Sheet / Excel: diisi mulai dari sel ini ke kanan & ke bawah. */
+  function onPaste(e: ClipboardEvent<HTMLElement>, rowIdx: number, colIdx: number) {
+    const text = e.clipboardData.getData('text/plain');
+    if (!text.includes('\t') && !text.includes('\n')) return; // satu sel: tempel biasa
+    e.preventDefault();
+    const targetKeys = visible.map((r) => r.key);
+    let work = [...rowsRef.current];
+    const touched: string[] = [];
+    let lineNo = 0;
+    for (const line of text.replace(/\r?\n$/, '').split(/\r?\n/)) {
+      const cells = splitSheetLine(line).map((x) => x.trim());
+      if (!cells.some(Boolean)) continue;
+      if (colIdx === 0 && /tanggal|mulai/i.test(cells[0])) continue; // baris judul
+      const key = targetKeys[rowIdx + lineNo];
+      let current = key ? work.find((r) => r.key === key) : undefined;
+      if (!current) {
+        current = blankRow(month);
+        work.push(current);
+      }
+      const next: PromoRow = { ...current, state: 'dirty', error: '' };
+      let extraProducts: JpProduct[] = [];
+      cells.forEach((value, j) => {
+        const col = COLUMNS[colIdx + j];
+        if (!col) return;
+        if (col.kind === 'produk') {
+          const list = parseProducts(value);
+          if (list.length) {
+            next.produk = list[0];
+            extraProducts = list.slice(1);
+          }
+        } else if (col.kind === 'vc') next.valueCreation = readVc(value);
+        else if (col.kind === 'num') next[col.key as TextCol] = fmtInt(value);
+        else if (col.kind === 'tanggal') {
+          const iso = readTanggal(value, month);
+          next.tanggal = iso === null ? value : tglText(iso);
+        } else next[col.key as TextCol] = value.slice(0, col.max ?? 500);
+      });
+      work = work.map((r) => (r.key === next.key ? next : r));
+      touched.push(next.key);
+      // "Semua" / beberapa produk dalam satu sel = satu baris per produk.
+      for (const p of extraProducts) {
+        const copy: PromoRow = { ...next, key: newKey(), id: null, produk: p };
+        const at = work.findIndex((r) => r.key === next.key);
+        work.splice(at + 1, 0, copy);
+        touched.push(copy.key);
+        lineNo++;
+      }
+      lineNo++;
+    }
+    setRows(work);
+    for (const k of touched) void save(k);
+  }
+
+  return (
+    <section className="table-card">
+      {children}
+      <div className="table-toolbar sheet-toolbar">
+        <span>
+          <strong>Jadwal promo</strong>
+          {produk !== 'all' && ` · ${jpProductLabel(produk)}`} · {savedCount} promo · langsung ketik di tabel, tersimpan otomatis
+        </span>
+        <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
+          {errors ? (
+            <>
+              <AlertCircle size={14} /> {errors} baris perlu dicek
+            </>
+          ) : unsaved ? (
+            <>
+              <Loader2 size={14} className="spin" /> Menyimpan...
+            </>
+          ) : (
+            <>
+              <Check size={14} /> Semua tersimpan
+            </>
+          )}
+        </span>
+      </div>
+      <div className="table-wrapper sheet-scroll">
+        <table className="sheet-grid promo-sheet">
+          <thead>
+            <tr>
+              <th className="col-no sticky-1">#</th>
+              {COLUMNS.map((c) => (
+                <th key={c.key} className={`${c.className}${c.kind === 'num' ? ' th-num' : ''}`} title={c.label}>
+                  {c.label}
+                </th>
+              ))}
+              <th className="col-pnum th-num" title="Box ÷ alamat">
+                Up Sell
+              </th>
+              <th className="col-aksi" aria-label="Aksi" />
+            </tr>
+          </thead>
+          <tbody ref={gridRef}>
+            {visible.map((row, rowIdx) => {
+              const blank = isBlank(row);
+              const up = promoUpsell({ alamat: parseMoney(row.alamat), box: parseMoney(row.box) });
+              return (
+                <tr
+                  key={row.key}
+                  className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : '', !blank && row.tanggal === todayText ? 'is-today' : '']
+                    .filter(Boolean)
+                    .join(' ') || undefined}
+                  title={!blank && row.tanggal === todayText ? 'Promo hari ini' : undefined}
+                >
+                  <td className="col-no sticky-1">
+                    {row.state === 'saving' ? (
+                      <Loader2 size={13} className="spin" aria-label="Menyimpan" />
+                    ) : row.error ? (
+                      <span title={row.error} className="sheet-err">
+                        <AlertCircle size={14} aria-label={row.error} />
+                      </span>
+                    ) : row.state === 'dirty' ? (
+                      <span className="sheet-dot" title="Belum tersimpan" />
+                    ) : (
+                      <span>{blank ? '' : rowIdx + 1}</span>
+                    )}
+                  </td>
+                  {COLUMNS.map((c, colIdx) => {
+                    const common = {
+                      'data-cell': `${rowIdx}-${colIdx}`,
+                      'aria-label': `${c.label} baris ${rowIdx + 1}`,
+                      onFocus: (e: { currentTarget: { value?: string } }) => {
+                        focusValue.current = e.currentTarget.value ?? '';
+                      },
+                      onBlur: () => void save(row.key),
+                      onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, rowIdx, colIdx, row.key, c.key),
+                      onPaste: (e: ClipboardEvent<HTMLElement>) => onPaste(e, rowIdx, colIdx),
+                    };
+                    if (c.kind === 'produk')
+                      return (
+                        <td key={c.key} className={c.className}>
+                          <select
+                            {...common}
+                            className="sheet-cell"
+                            value={row.produk}
+                            onChange={(e) => {
+                              edit(row.key, { produk: e.currentTarget.value as JpProduct });
+                              if (!blank) void save(row.key);
+                            }}
+                          >
+                            {JP_PRODUCTS.map((p) => (
+                              <option key={p.code} value={p.code}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      );
+                    if (c.kind === 'vc')
+                      return (
+                        <td key={c.key} className={c.className}>
+                          <div className="vc-chips">
+                            {VALUE_CREATION.map((v, i) => {
+                              const on = row.valueCreation.includes(v);
+                              return (
+                                <button
+                                  key={v}
+                                  type="button"
+                                  className={`vc-chip${on ? ' on' : ''}`}
+                                  title={v}
+                                  aria-pressed={on}
+                                  data-cell={i === 0 ? `${rowIdx}-${colIdx}` : undefined}
+                                  onClick={() => {
+                                    edit(row.key, { valueCreation: VALUE_CREATION.filter((x) => (x === v ? !on : row.valueCreation.includes(x))) });
+                                    void save(row.key);
+                                  }}
+                                >
+                                  {VC_SHORT[v] ?? v}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      );
+                    const key = c.key as TextCol;
+                    const props = {
+                      ...common,
+                      className: `sheet-cell${c.kind === 'num' ? ' num' : ''}${c.kind === 'tanggal' ? ' strong' : ''}`,
+                      value: row[key],
+                      placeholder: blank ? c.placeholder : c.kind === 'num' ? '-' : undefined,
+                      maxLength: c.max ?? (c.kind === 'num' ? 12 : 30),
+                      autoComplete: 'off',
+                      spellCheck: false,
+                      onChange: (e: { currentTarget: { value: string } }) =>
+                        edit(row.key, { [key]: c.kind === 'num' ? fmtInt(e.currentTarget.value) : e.currentTarget.value }),
+                    };
+                    return (
+                      <td key={c.key} className={c.className}>
+                        {c.kind === 'area' ? <textarea {...props} rows={1} /> : <input {...props} inputMode={c.kind === 'num' ? 'numeric' : undefined} />}
+                      </td>
+                    );
+                  })}
+                  <td className="col-pnum sheet-ro num strong">{up === null ? '' : formatNumber(up, 2)}</td>
+                  <td className="col-aksi">
+                    {!blank && (
+                      <button type="button" className="icon-link danger" title="Hapus baris" aria-label={`Hapus baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void remove(row)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {rows.some((r) => r.error) && (
+        <div className="sheet-errors">
+          {visible
+            .map((r, i) => ({ r, i }))
+            .filter(({ r }) => r.error)
+            .map(({ r, i }) => (
+              <div key={r.key} className={`form-msg ${r.state === 'error' ? 'error' : 'info'}`}>
+                Baris {i + 1}: {r.error}
+              </div>
+            ))}
+        </div>
+      )}
+      <p className="sheet-help muted-small">
+        Ketik langsung di sel, tersimpan otomatis begitu <strong>Mulai Blast</strong> & <strong>Jenis / Hadiah Promo</strong> terisi. Mulai Blast boleh
+        ditulis 05/12/2026, 5 Des, cukup 5 (bulan ini), atau All day. Klik chip Value Creation untuk menyalakan / mematikan. <kbd>Enter</kbd> /{' '}
+        <kbd>↓</kbd> pindah ke bawah, <kbd>Tab</kbd> ke kanan, <kbd>Esc</kbd> batalkan isian sel. Bisa copy beberapa baris dari Google Sheet / Excel
+        (urutan kolom sama dengan template) lalu tempel di sel Mulai Blast; produk &quot;Semua&quot; otomatis jadi satu baris per produk.
+      </p>
+    </section>
   );
 }

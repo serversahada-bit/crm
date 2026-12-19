@@ -112,6 +112,7 @@ interface Profile {
 export interface CustomerView {
   filter: string;
   year: number | null; // RFM per tahun: hanya order tahun tsb, dinilai per akhir tahun
+  range: { dari: string; sampai: string } | null; // periode view (tahun atau rentang tanggal); null = semua data
   orders: Order[]; // order milik produk (dan tahun) yang difilter, urut tanggal
   customers: Customer[];
   byPhone: Map<string, Customer>;
@@ -466,13 +467,15 @@ function mostCommon(values: string[]): string {
   return best;
 }
 
-function buildView(ds: Dataset, filter: string, year: number | null = null): CustomerView {
+function buildView(ds: Dataset, filter: string, period: { from: string; to: string; year: number | null } | null = null): CustomerView {
   const codes = (PRODUCT_FILTERS.find((p) => p.value === filter) ?? PRODUCT_FILTERS[0]).codes;
-  const prefix = year ? `${year}-` : '';
+  const year = period?.year ?? null;
   const orders =
-    codes || year ? ds.orders.filter((o) => (!codes || codes.includes(o.product)) && o.date.startsWith(prefix)) : ds.orders;
-  // Per tahun: Recency dihitung per 31 Desember tahun tsb (atau data terakhir untuk tahun berjalan).
-  const refDay = year ? Math.min(ds.refDay, toDay(`${year}-12-31`)) : ds.refDay;
+    codes || period
+      ? ds.orders.filter((o) => (!codes || codes.includes(o.product)) && (!period || (o.date >= period.from && o.date <= period.to)))
+      : ds.orders;
+  // Per periode: Recency dihitung per akhir periode (mis. 31 Desember), atau data terakhir bila periode masih berjalan.
+  const refDay = period ? Math.min(ds.refDay, toDay(period.to)) : ds.refDay;
 
   const grouped = groupByPhone(orders);
 
@@ -526,7 +529,15 @@ function buildView(ds: Dataset, filter: string, year: number | null = null): Cus
     c.segment = segmentOf(c.r, c.f);
   }
 
-  return { filter, year, orders, customers, byPhone: new Map(customers.map((c) => [c.phone, c])), cache: new Map() };
+  return {
+    filter,
+    year,
+    range: period ? { dari: period.from, sampai: period.to } : null,
+    orders,
+    customers,
+    byPhone: new Map(customers.map((c) => [c.phone, c])),
+    cache: new Map(),
+  };
 }
 
 /**
@@ -552,14 +563,35 @@ export function dataYears(ds: Dataset): string[] {
  * Profil customer + RFM untuk filter produk tertentu (di-memo per dataset).
  * Dengan `year`, hanya order tahun tsb yang dihitung (RFM per tahun).
  */
-export async function getView(filter: string = DEFAULT_PRODUCT_FILTER, year = ''): Promise<{ ds: Dataset; view: CustomerView }> {
+/** Periode view dari parameter: tahun "2025", atau rentang "2026-12-01_2026-12-19". Selain itu null (semua data). */
+function parsePeriode(ds: Dataset, periode: string): { key: string; from: string; to: string; year: number | null } | null {
+  if (dataYears(ds).includes(periode)) return { key: periode, from: `${periode}-01-01`, to: `${periode}-12-31`, year: +periode };
+  const m = periode.match(/^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/);
+  if (!m || Number.isNaN(Date.parse(m[1])) || Number.isNaN(Date.parse(m[2]))) return null;
+  const [from, to] = m[1] <= m[2] ? [m[1], m[2]] : [m[2], m[1]];
+  // Rentang yang mencakup semua data = tanpa periode.
+  if (from <= START_DATE && to >= ds.refDate) return null;
+  // Rentang tepat satu tahun kalender dipakai sebagai periode tahun (view & tampilannya sama).
+  if (from.endsWith('-01-01') && to === `${from.slice(0, 4)}-12-31` && dataYears(ds).includes(from.slice(0, 4))) return parsePeriode(ds, from.slice(0, 4));
+  return { key: `${from}_${to}`, from, to, year: null };
+}
+
+/** Parameter `periode` untuk rentang tanggal (lihat getView). */
+export const periodeOf = (r: { dari: string; sampai: string }) => `${r.dari}_${r.sampai}`;
+
+export async function getView(filter: string = DEFAULT_PRODUCT_FILTER, periode = ''): Promise<{ ds: Dataset; view: CustomerView }> {
   const ds = await getDataset();
   const productKey = PRODUCT_FILTERS.some((p) => p.value === filter) ? filter : DEFAULT_PRODUCT_FILTER;
-  const y = dataYears(ds).includes(year) ? +year : null;
-  const key = y ? `${productKey}@${y}` : productKey;
+  const period = parsePeriode(ds, periode);
+  const key = period ? `${productKey}@${period.key}` : productKey;
   let view = ds.views.get(key);
   if (!view) {
-    view = buildView(ds, productKey, y);
+    view = buildView(ds, productKey, period);
+    // View rentang tanggal disimpan juga di memori; batasi supaya pilihan rentang yang berganti-ganti tidak menumpuk.
+    if (period && !period.year) {
+      const ranged = [...ds.views.keys()].filter((k) => /@\d{4}-\d{2}-\d{2}_/.test(k));
+      if (ranged.length >= 12) ds.views.delete(ranged[0]);
+    }
     ds.views.set(key, view);
   }
   return { ds, view };

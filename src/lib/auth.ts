@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import { passwordVersion } from './password';
 import { decodeSession, encodeSession, SESSION_COOKIE, SESSION_MAX_AGE } from './session';
+import { isAdminRole } from './roles';
 import { findUserById, Role, UserRecord } from './users';
 
 /** Data user yang aman dikirim ke halaman (tanpa hash password). */
@@ -36,7 +37,7 @@ export async function requireUser(): Promise<CurrentUser> {
 
 export async function requireAdmin(): Promise<CurrentUser> {
   const user = await requireUser();
-  if (user.role !== 'admin') redirect('/');
+  if (!isAdminRole(user.role)) redirect('/');
   return user;
 }
 

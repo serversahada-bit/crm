@@ -1,6 +1,7 @@
 import { Customer, CustomerView, memo } from './dataset';
 import { normalizePhone } from './normalize';
 import { param, SearchParams } from './params';
+import { readRange } from './range';
 
 export const SORTS: { value: string; label: string; fn: (a: Customer, b: Customer) => number }[] = [
   { value: 'terbaru', label: 'Order terakhir (terbaru)', fn: (a, b) => (a.lastDate < b.lastDate ? 1 : a.lastDate > b.lastDate ? -1 : 0) },
@@ -15,8 +16,9 @@ export interface CustomerFilters {
   segmen: string;
   status: string;
   tahun: string;
-  /** Bulan "YYYY-MM"; dicocokkan dengan order pertama, ada order di bulan itu, atau order terakhir (lihat `dasar`). */
-  bulan: string;
+  /** Rentang tanggal "YYYY-MM-DD" ('' = tanpa filter); dicocokkan dengan order pertama, ada order di rentang itu, atau order terakhir (lihat `dasar`). */
+  dari: string;
+  sampai: string;
   dasar: string; // '' (= order pertama) | 'beli' | 'terakhir'
   tipe: string; // '' | 'ro' | 'sekali' | 'retur'
   sumber: string; // '' | CustomerSource
@@ -28,13 +30,19 @@ export interface CustomerFilters {
   baru: string;
 }
 
+/** Rentang tanggal dari ?dari&sampai (atau ?bulan= lama); kosong bila tidak diisi = semua customer. */
+function customerRange(sp: SearchParams): { dari: string; sampai: string } {
+  const has = ['dari', 'sampai', 'bulan'].some((k) => param(sp, k));
+  return has ? readRange(sp, { dari: '', sampai: '' }) : { dari: '', sampai: '' };
+}
+
 export function readCustomerFilters(sp: SearchParams): CustomerFilters {
   return {
     q: param(sp, 'q'),
     segmen: param(sp, 'segmen'),
     status: param(sp, 'status'),
     tahun: param(sp, 'tahun'),
-    bulan: /^\d{4}-\d{2}$/.test(param(sp, 'bulan')) ? param(sp, 'bulan') : '',
+    ...customerRange(sp),
     dasar: ['beli', 'terakhir'].includes(param(sp, 'dasar')) ? param(sp, 'dasar') : '',
     tipe: param(sp, 'tipe'),
     sumber: param(sp, 'sumber'),
@@ -54,9 +62,13 @@ export function filterCustomers(view: CustomerView, f: CustomerFilters): Custome
   const sort = SORTS.find((s) => s.value === f.sort) ?? SORTS[0];
   // Mengurutkan ±120 ribu customer cukup sekali per urutan; filter menjaga urutan tsb.
   const sorted = memo(view, `sort|${sort.value}`, () => [...view.customers].sort(sort.fn));
-  // Customer yang punya order (produk & periode view ini) di bulan f.bulan.
+  // Customer yang punya order (produk & periode view ini) di rentang f.dari - f.sampai.
+  const hasRange = !!(f.dari && f.sampai);
+  const within = (d: string) => d >= f.dari && d <= f.sampai;
   const buyers =
-    f.bulan && f.dasar === 'beli' ? memo(view, `beli|${f.bulan}`, () => new Set(view.orders.filter((o) => o.date.startsWith(f.bulan)).map((o) => o.phone))) : null;
+    hasRange && f.dasar === 'beli'
+      ? memo(view, `beli|${f.dari}|${f.sampai}`, () => new Set(view.orders.filter((o) => within(o.date)).map((o) => o.phone)))
+      : null;
   return sorted.filter((c) => {
     if (q && !(c.name.toLowerCase().includes(q) || (qPhone && c.phone.includes(qPhone)))) return false;
     if (f.segmen && c.segment !== f.segmen) return false;
@@ -64,8 +76,8 @@ export function filterCustomers(view: CustomerView, f: CustomerFilters): Custome
     if (f.segmen && c.boughtRecently && f.baru !== 'ikut') return false;
     if (f.status && c.status !== f.status) return false;
     if (f.tahun && !c.firstDate.startsWith(f.tahun)) return false;
-    if (f.bulan) {
-      if (buyers ? !buyers.has(c.phone) : !(f.dasar === 'terakhir' ? c.lastDate : c.firstDate).startsWith(f.bulan)) return false;
+    if (hasRange) {
+      if (buyers ? !buyers.has(c.phone) : !within(f.dasar === 'terakhir' ? c.lastDate : c.firstDate)) return false;
     }
     if (f.tipe === 'ro' && c.orders < 2) return false;
     if (f.tipe === 'sekali' && c.orders !== 1) return false;

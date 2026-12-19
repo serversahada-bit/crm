@@ -1,16 +1,15 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useActionState, useMemo, useState } from 'react';
 import Form from 'next/form';
-import { ArrowDown, ArrowUp, Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import { deletePerformaAction, importPerformaSheet, savePerforma } from '@/app/(crm)/performa-blast/actions';
+import { Download, Upload } from 'lucide-react';
+import { deletePerformaRow, importPerformaSheet, savePerformaRow } from '@/app/(crm)/performa-blast/actions';
 import { jpProductLabel } from '@/lib/jadwalPromoForm';
 import {
   blastCpa,
   blastCr,
   blastUpsell,
   BlastValues,
-  emptyBlastValues,
   PB_PRODUCTS,
   PbProduct,
   PerformaRecord,
@@ -20,13 +19,13 @@ import {
   totalSpend,
 } from '@/lib/performaBlastForm';
 import { parseMoney } from '@/lib/promoForm';
-import type { FormState } from '@/lib/userForm';
-import { formatDate, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
+import { dateCell, pasteDate, readDateCell } from '@/lib/sheetCells';
+import { formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+import { SheetColumn, SheetGrid, SheetSaveResult, SheetValues } from './SheetGrid';
 
 type Filter<T extends string> = 'all' | T;
-const num = (n: number) => (n ? formatNumber(n) : '');
 const ratio = (v: number | null, digits = 2) => (v === null ? '' : formatNumber(v, digits));
 const pct = (v: number | null) => (v === null ? '' : formatPercent(v, 2));
 const spendDetail = (v: BlastValues) => SPEND_FIELDS.map((f) => `${f.label}: ${formatRupiah(v[f.key])}`).join('\n');
@@ -51,25 +50,30 @@ function MetricCells({ v }: { v: BlastValues }) {
 
 const METRIC_HEADERS = ['Total Spend', 'Data', 'Closing', 'CR', 'Box', 'Up Sell', 'Omset', 'CPA'];
 
-/** Halaman CRUD performa blast CRM: rekap per produk, tabel harian, popup tambah/edit, impor dari sheet. */
+/** Halaman performa blast CRM: rekap per produk + tabel harian yang langsung diisi seperti spreadsheet, impor dari sheet. */
 export function PerformaBlastManager({ month, records, defaultTanggal }: { month: string; records: PerformaRecord[]; defaultTanggal: string }) {
   const [produk, setProduk] = useState<Filter<PbProduct>>('all');
-  const [newestFirst, setNewestFirst] = useState(true);
-  const [editor, setEditor] = useState<{ record: PerformaRecord | null; key: number } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [flash, setFlash] = useState('');
-
-  const shown = records.filter((r) => produk === 'all' || r.produk === produk);
-  const sorted = newestFirst ? [...shown].sort((a, b) => (a.tanggal === b.tanggal ? 0 : a.tanggal < b.tanggal ? 1 : -1)) : shown;
+  // Urut tanggal (lama -> baru) seperti sheet; baris baru diisi di bawah.
+  const sheetRecords = useMemo(
+    () =>
+      [...records]
+        .sort((a, b) => (a.tanggal === b.tanggal ? a.id - b.id : a.tanggal < b.tanggal ? -1 : 1))
+        .map((r) => ({
+          id: r.id,
+          values: {
+            tanggal: dateCell(r.tanggal),
+            produk: r.produk,
+            ...Object.fromEntries(FIELDS.map((f) => [f.key, r.values[f.key] ? formatNumber(r.values[f.key]) : ''])),
+            catatan: r.catatan,
+          },
+        })),
+    [records],
+  );
   const rekap = PB_PRODUCTS.map((p) => {
     const list = records.filter((r) => r.produk === p.code);
     return { ...p, days: list.length, values: sumBlastValues(list.map((r) => r.values)) };
   }).filter((p) => p.days);
-
-  const openEditor = (record: PerformaRecord | null) => {
-    setFlash('');
-    setEditor({ record, key: Date.now() });
-  };
 
   return (
     <>
@@ -106,19 +110,8 @@ export function PerformaBlastManager({ month, records, defaultTanggal }: { month
             <a className="btn-ghost" href={`/api/export/performa-blast?bulan=${month}`}>
               <Download size={15} /> Export
             </a>
-            <button type="button" className="btn-primary-gradient" onClick={() => openEditor(null)}>
-              <Plus size={15} /> Tambah Data
-            </button>
           </div>
         </div>
-
-        {flash && (
-          <div className="promo-flash">
-            <div className="form-msg ok" role="status">
-              {flash}
-            </div>
-          </div>
-        )}
 
         <div className="table-toolbar">
           <span>
@@ -172,98 +165,34 @@ export function PerformaBlastManager({ month, records, defaultTanggal }: { month
         </div>
       </section>
 
-      <section className="table-card">
-        <div className="table-toolbar">
-          <span>
+      <SheetGrid
+        name="performa"
+        records={sheetRecords}
+        columns={COLUMNS}
+        defaults={{ ...EMPTY, tanggal: dateCell(defaultTanggal), produk: produk === 'all' ? 'GM' : produk }}
+        required={['tanggal']}
+        save={(id, v) => saveRow(id, v, month)}
+        remove={deletePerformaRow}
+        deleteLabel={(v) => `performa blast ${jpProductLabel(v.produk)} ${v.tanggal}`}
+        filter={(v) => produk === 'all' || v.produk === produk}
+        title={
+          <>
             <strong>Performa harian</strong>
-            {produk !== 'all' && ` · ${jpProductLabel(produk)}`} · {sorted.length} data
-          </span>
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table compact promo-table">
-            <thead>
-              <tr>
-                <th aria-sort={newestFirst ? 'descending' : 'ascending'}>
-                  <button type="button" className="th-sort" onClick={() => setNewestFirst((v) => !v)} title="Urutkan tanggal">
-                    Tanggal {newestFirst ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
-                  </button>
-                </th>
-                <th>Produk</th>
-                {METRIC_HEADERS.map((h) => (
-                  <th key={h} className="num">
-                    {h}
-                  </th>
-                ))}
-                <th className="num">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.length === 0 && (
-                <tr>
-                  <td colSpan={METRIC_HEADERS.length + 3} className="empty">
-                    Belum ada data. Klik <strong>Tambah Data</strong> atau <strong>Impor</strong>.
-                  </td>
-                </tr>
-              )}
-              {sorted.map((r) => {
-                const label = `${jpProductLabel(r.produk)} ${formatDate(r.tanggal)}`;
-                return (
-                  <tr key={r.id}>
-                    <td className="nowrap strong">
-                      {formatDate(r.tanggal)}
-                      {r.catatan && <div className="muted-small">{r.catatan}</div>}
-                    </td>
-                    <td className="nowrap">{jpProductLabel(r.produk)}</td>
-                    <MetricCells v={r.values} />
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="icon-link" onClick={() => openEditor(r)} title="Edit" aria-label={`Edit performa ${label}`}>
-                          <Pencil size={15} />
-                        </button>
-                        <form
-                          action={deletePerformaAction}
-                          onSubmit={(e) => {
-                            if (!confirm(`Hapus performa blast ${label}?`)) e.preventDefault();
-                          }}
-                        >
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="icon-link danger" title="Hapus" aria-label={`Hapus performa ${label}`}>
-                            <Trash2 size={15} />
-                          </button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            {sorted.length > 0 && (
-              <tfoot>
-                <tr>
-                  <th colSpan={2}>Total ({sorted.length} data)</th>
-                  <MetricCells v={sumBlastValues(sorted.map((r) => r.values))} />
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </section>
-
-      <Modal open={!!editor} onClose={() => setEditor(null)} title={editor?.record ? 'Edit Performa Blast' : 'Tambah Performa Blast'}>
-        {editor && (
-          <PerformaForm
-            key={editor.key}
-            record={editor.record}
-            defaults={{ tanggal: defaultTanggal, produk: produk === 'all' ? 'GM' : produk }}
-            onCancel={() => setEditor(null)}
-            onSaved={(msg) => {
-              setEditor(null);
-              setFlash(msg);
-            }}
-          />
-        )}
-      </Modal>
+            {produk !== 'all' && ` · ${jpProductLabel(produk)}`} · langsung ketik di tabel
+          </>
+        }
+        footer={(rows) => {
+          const t = sumBlastValues(rows.map(toBlastValues));
+          return {
+            ...Object.fromEntries(FIELDS.map((f) => [f.key, formatNumber(t[f.key])])),
+            total: formatNumber(totalSpend(t)),
+            cr: pct(blastCr(t)),
+            upsell: ratio(blastUpsell(t)),
+            cpa: pct(blastCpa(t)),
+          };
+        }}
+        help="Satu baris = satu tanggal untuk satu produk; Total Spend, CR, Up Sell, dan CPA dihitung otomatis. Tanggal boleh 05/12/2026, 5 Des, atau cukup 5."
+      />
       <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Impor dari Google Sheet">
         {importOpen && <ImportPerformaForm defaultProduk={produk === 'all' ? 'GM' : produk} />}
       </Modal>
@@ -271,91 +200,32 @@ export function PerformaBlastManager({ month, records, defaultTanggal }: { month
   );
 }
 
-function PerformaForm({
-  record,
-  defaults,
-  onCancel,
-  onSaved,
-}: {
-  record: PerformaRecord | null;
-  defaults: { tanggal: string; produk: PbProduct };
-  onCancel: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const fields = [...SPEND_FIELDS, ...RESULT_FIELDS];
-  const [values, setValues] = useState(() => Object.fromEntries(fields.map((f) => [f.key, num((record?.values ?? emptyBlastValues())[f.key])])) as Record<keyof BlastValues, string>);
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const result = await savePerforma(prev, fd);
-    if (result?.ok) onSaved(result.ok);
-    return result;
-  }, undefined);
-  const parsed = Object.fromEntries(fields.map((f) => [f.key, parseMoney(values[f.key])])) as BlastValues;
+// ================= Kolom tabel isian =================
 
-  const input = (f: (typeof fields)[number]) => (
-    <label key={f.key} className="field">
-      <span>{f.label}</span>
-      <input
-        className="input-text num"
-        name={f.key}
-        inputMode="numeric"
-        autoComplete="off"
-        placeholder="0"
-        value={values[f.key]}
-        onChange={(e) => {
-          const v = num(parseMoney(e.currentTarget.value));
-          setValues((prev) => ({ ...prev, [f.key]: v }));
-        }}
-      />
-    </label>
-  );
+const FIELDS = [...SPEND_FIELDS, ...RESULT_FIELDS];
+const EMPTY: SheetValues = { tanggal: '', produk: 'GM', ...Object.fromEntries(FIELDS.map((f) => [f.key, ''])), catatan: '' };
+const toBlastValues = (v: SheetValues) => Object.fromEntries(FIELDS.map((f) => [f.key, parseMoney(v[f.key] ?? '')])) as BlastValues;
 
-  return (
-    <form action={action} className="auth-form">
-      {record && <input type="hidden" name="id" value={record.id} />}
-      <div className="form-row">
-        <label className="field">
-          <span>Tanggal</span>
-          <input className="input-text" type="date" name="tanggal" defaultValue={record?.tanggal ?? defaults.tanggal} required />
-        </label>
-        <label className="field">
-          <span>Produk</span>
-          <select className="dropdown-select" name="produk" defaultValue={record?.produk ?? defaults.produk}>
-            {PB_PRODUCTS.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="field">
-        <span>Spend marketing (Rp)</span>
-      </div>
-      <div className="promo-fields">{SPEND_FIELDS.map(input)}</div>
-      <div className="field">
-        <span>Hasil blast</span>
-      </div>
-      <div className="promo-fields">{RESULT_FIELDS.map(input)}</div>
-      <div className="note">
-        <span>
-          Total spend: <strong>{formatRupiah(totalSpend(parsed))}</strong> · CR: <strong>{pct(blastCr(parsed)) || '-'}</strong> · Up sell:{' '}
-          <strong>{ratio(blastUpsell(parsed)) || '-'}</strong> · CPA: <strong>{pct(blastCpa(parsed)) || '-'}</strong>
-        </span>
-      </div>
-      <label className="field">
-        <span>Catatan (opsional)</span>
-        <input className="input-text" name="catatan" maxLength={300} defaultValue={record?.catatan ?? ''} />
-      </label>
+const COLUMNS: SheetColumn[] = [
+  { key: 'tanggal', label: 'Tanggal', width: 108, kind: 'text', sticky: true, bold: true, placeholder: 'tgl', max: 20, paste: pasteDate() },
+  { key: 'produk', label: 'Produk', width: 150, kind: 'select', sticky: true, options: PB_PRODUCTS.map((p) => ({ value: p.code, label: p.label })) },
+  ...SPEND_FIELDS.map((f): SheetColumn => ({ key: f.key, label: f.label, width: 104, kind: 'num' })),
+  { key: 'total', label: 'Total Spend', width: 112, kind: 'calc', calc: (v) => formatNumber(totalSpend(toBlastValues(v))) },
+  ...RESULT_FIELDS.filter((f) => f.key !== 'box' && f.key !== 'omset').map((f): SheetColumn => ({ key: f.key, label: f.label, width: 90, kind: 'num' })),
+  { key: 'cr', label: 'CR', width: 76, kind: 'calc', calc: (v) => pct(blastCr(toBlastValues(v))) },
+  { key: 'box', label: 'Box', width: 84, kind: 'num' },
+  { key: 'upsell', label: 'Up Sell', width: 76, kind: 'calc', calc: (v) => ratio(blastUpsell(toBlastValues(v))) },
+  { key: 'omset', label: 'Omset', width: 124, kind: 'num' },
+  { key: 'cpa', label: 'CPA', width: 76, kind: 'calc', calc: (v) => pct(blastCpa(toBlastValues(v))) },
+  { key: 'catatan', label: 'Catatan', width: 200, kind: 'area', max: 300 },
+];
 
-      <FormMessage state={state} />
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          Batal
-        </button>
-        <SubmitButton pending="Menyimpan...">{record ? 'Simpan perubahan' : 'Simpan'}</SubmitButton>
-      </div>
-    </form>
-  );
+/** Ubah isian sel tanggal ke format form lalu simpan. Tanggal "5" memakai bulan yang sedang dibuka. */
+async function saveRow(id: number | null, v: SheetValues, month: string): Promise<SheetSaveResult> {
+  const tanggal = readDateCell(v.tanggal, month);
+  if (!tanggal) return { error: 'Tanggal tidak terbaca. Contoh: 05/12/2026, 5 Des, atau 5.' };
+  const result = await savePerformaRow(id, { ...v, tanggal });
+  return result.error ? result : { ...result, values: { tanggal: dateCell(tanggal) } };
 }
 
 function ImportPerformaForm({ defaultProduk }: { defaultProduk: PbProduct }) {

@@ -4,11 +4,11 @@ import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { getView } from '@/lib/dataset';
-import { campaignProgress, campaignStatus, createCampaign, deleteCampaign, findCampaign, loadMembers, resnapshotCampaign, setClosingValid } from '@/lib/kampanye';
+import { campaignProgress, campaignStatus, createCampaign, deleteCampaign, findCampaign, loadMembers, resnapshotCampaign, setClosingValid, updateCampaign } from '@/lib/kampanye';
 import { matchTeamClosing, UnmatchedEntry } from '@/lib/kampanyeMatch';
 import { PRODUCT_FILTERS } from '@/lib/normalize';
 import { SEGMENTS, SegmentId } from '@/lib/rfm';
-import { field, FormState } from '@/lib/userForm';
+import { field } from '@/lib/userForm';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -17,14 +17,28 @@ function readId(fd: FormData): number {
   return Number.isInteger(id) && id > 0 ? id : 0;
 }
 
-export async function createCampaignAction(_prev: FormState, fd: FormData): Promise<FormState> {
+export interface CampaignRowInput {
+  id: number | null;
+  nama: string;
+  segmen: string;
+  produk: string;
+  mulai: string;
+  selesai: string;
+  targetCr: string; // seperti diketik, mis. "2,5"
+}
+
+/**
+ * Simpan satu baris tabel isian kampanye. Baris baru = buat kampanye + bekukan daftar customer segmennya.
+ * Segmen / produk / tanggal mulai hanya boleh diganti selama kampanye belum mulai; ganti segmen / produk = daftar customer diambil ulang.
+ */
+export async function saveCampaignRow(row: CampaignRowInput): Promise<{ id?: number; error?: string }> {
   const me = await requireAdmin();
-  const nama = field(fd, 'nama');
-  const segment = field(fd, 'segmen') as SegmentId;
-  const produk = field(fd, 'produk');
-  const mulai = field(fd, 'mulai');
-  const selesai = field(fd, 'selesai') || null;
-  const targetCr = Number(field(fd, 'target_cr').replace(',', '.'));
+  const nama = row.nama.trim();
+  const segment = row.segmen as SegmentId;
+  const produk = row.produk;
+  const mulai = row.mulai;
+  const selesai = row.selesai || null;
+  const targetCr = Number(row.targetCr.trim().replace(',', '.'));
 
   if (!nama || nama.length > 150) return { error: 'Nama kampanye wajib diisi (maks. 150 karakter).' };
   if (!SEGMENTS.some((s) => s.id === segment)) return { error: 'Pilih segmen RFM.' };
@@ -32,10 +46,32 @@ export async function createCampaignAction(_prev: FormState, fd: FormData): Prom
   if (!DATE_RE.test(mulai)) return { error: 'Tanggal mulai wajib diisi.' };
   if (selesai && (!DATE_RE.test(selesai) || selesai < mulai)) return { error: 'Tanggal selesai harus sesudah tanggal mulai.' };
   if (!Number.isFinite(targetCr) || targetCr <= 0 || targetCr > 100) return { error: 'Target CR harus antara 0 dan 100%.' };
+  const input = { nama, segment, produk, mulai, selesai, targetCr };
 
   const { ds } = await getView(produk);
-  const id = await createCampaign(ds, { nama, segment, produk, mulai, selesai, targetCr }, me.username);
-  redirect(`/kampanye/${id}`);
+  if (!row.id) {
+    const id = await createCampaign(ds, input, me.username);
+    refresh();
+    return { id };
+  }
+
+  const campaign = await findCampaign(row.id);
+  if (!campaign) return { error: 'Kampanye sudah dihapus. Muat ulang halaman.' };
+  const resnapshot = segment !== campaign.segment || produk !== campaign.produk;
+  if ((resnapshot || mulai !== campaign.mulai) && campaignStatus(ds, campaign) !== 'Belum mulai') {
+    return { error: 'Segmen, produk, dan tanggal mulai tidak bisa diubah setelah kampanye berjalan.' };
+  }
+  await updateCampaign(campaign.id, input);
+  if (resnapshot) await resnapshotCampaign(ds, { ...campaign, ...input });
+  refresh();
+  return { id: campaign.id };
+}
+
+/** Hapus kampanye dari tabel isian (tanpa pindah halaman). */
+export async function deleteCampaignRow(id: number): Promise<void> {
+  await requireAdmin();
+  if (Number.isInteger(id) && id > 0) await deleteCampaign(id);
+  refresh();
 }
 
 /** Ambil ulang daftar customer dari data terbaru, hanya selama kampanye belum dimulai. */

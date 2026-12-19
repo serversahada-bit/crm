@@ -1,19 +1,42 @@
 import { Suspense } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
-import { Download, MessageCircle, Search } from 'lucide-react';
-import { RECENT_BUY_DAYS } from '@/lib/config';
-import { dataYears, getView } from '@/lib/dataset';
+import { Download, MessageCircle, Search, X } from 'lucide-react';
+import { RECENT_BUY_DAYS, START_DATE } from '@/lib/config';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { RangeFilter } from '@/components/RangeFilter';
+import { dataYears, getView, periodeOf } from '@/lib/dataset';
 import { crmOptions, csOptions, filterCustomers, readCustomerFilters, SORTS } from '@/lib/customerQuery';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { listTeam } from '@/lib/pembagian';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
 import { Empty, LoadingBlock, PageHeader, Pagination, ProductSelect, SegmentBadge, StatusBadge } from '@/components/ui';
-import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSelect } from '@/components/ShellControls';
+import { FilterPopup } from '@/components/FilterPopup';
 import { formatDate, formatDays, formatNumber, formatPhone, formatRupiah } from '@/utils/formatters';
 
 const PAGE_SIZE = 50;
+
+// Param yang diatur dari popup Filter (dipakai untuk tombol reset).
+const POPUP_PARAMS = ['segmen', 'periode', 'status', 'tipe', 'sumber', 'tahun', 'dasar', 'cs', 'crm', 'kota'];
+const STATUS_OPTIONS = [
+  { value: '', label: 'Semua' },
+  { value: 'Aktif', label: 'Aktif (≤ 60 hari)' },
+  { value: 'Pasif', label: 'Pasif (61-180 hari)' },
+  { value: 'Churn', label: 'Churn (> 180 hari)' },
+];
+const TIPE_OPTIONS = [
+  { value: '', label: 'Semua' },
+  { value: 'ro', label: 'Sudah RO (≥ 2x)' },
+  { value: 'sekali', label: 'Baru 1x beli' },
+  { value: 'retur', label: 'Pernah retur / gagal kirim' },
+];
+const DASAR_OPTIONS = [
+  { value: '', label: 'Order pertama (customer baru)' },
+  { value: 'beli', label: 'Ada order di bulan itu' },
+  { value: 'terakhir', label: 'Order terakhir' },
+];
 
 export default function CustomersPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   return (
@@ -34,7 +57,8 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const f = readCustomerFilters(sp);
   const { ds, view } = await getView(produk, param(sp, 'periode'));
-  const periode = view.year ? String(view.year) : '';
+  const periode = view.range ? (view.year ? String(view.year) : periodeOf(view.range)) : '';
+  const periodeLabel = view.year ? String(view.year) : view.range ? `${formatDate(view.range.dari)} - ${formatDate(view.range.sampai)}` : '';
   const years = dataYears(ds);
   const team = (await listTeam()).map((m) => m.nama);
   const rows = filterCustomers(view, f);
@@ -44,10 +68,40 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
   const page = Math.min(intParam(sp, 'page', 1), totalPages);
   const pageRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const exportHref = withParams('/api/export/customers', sp, { page: null, produk });
+  // Form dipasang ulang tiap URL berubah supaya isi field ikut nilai filter terbaru (mis. setelah chip dihapus).
+  const formKey = new URLSearchParams(Object.entries(sp).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] : (v ?? ''))])).toString();
+  const resetHref = withParams('/customers', sp, Object.fromEntries([...POPUP_PARAMS, 'page', 'baru'].map((k) => [k, null])));
+  const optLabel = (opts: { value: string; label: string }[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
+  const chipDefs: [string, string, Record<string, null>?][] = [
+    ['segmen', f.segmen && `Segmen: ${SEGMENTS.find((s) => s.id === f.segmen)?.label ?? f.segmen}`],
+    ['periode', periode && `Periode RFM: ${periodeLabel}`],
+    ['status', f.status && `Status: ${f.status}`],
+    ['tipe', f.tipe && optLabel(TIPE_OPTIONS, f.tipe)],
+    ['sumber', f.sumber && `Sumber: ${optLabel(CUSTOMER_SOURCES, f.sumber)}`],
+    ['tahun', f.tahun && `Pertama beli: ${f.tahun}`],
+    ['dasar', f.dari && f.dasar && `Rentang tanggal: ${optLabel(DASAR_OPTIONS, f.dasar).toLowerCase()}`],
+    ['cs', f.cs && `CS: ${f.cs}`],
+    ['crm', f.crm && `CRM: ${f.crm}`],
+    ['kota', f.kota && `Kota: ${f.kota}`],
+  ];
+  const chips = chipDefs
+    .filter(([, label]) => label)
+    .map(([key, label, extra]) => ({ key, label, href: withParams('/customers', sp, { [key]: null, page: null, ...extra }) }));
 
   return (
+    <>
+    <RangeFilter
+      path="/customers"
+      sp={sp}
+      range={f.dari ? { dari: f.dari, sampai: f.sampai } : { dari: START_DATE, sampai: todayWib() }}
+      today={todayWib()}
+      allFrom={START_DATE}
+      note={f.dari ? `customer dengan ${optLabel(DASAR_OPTIONS, f.dasar).toLowerCase()} di rentang ini` : 'semua customer'}
+    />
     <div className="table-card">
-      <Form action="" className="filter-bar boxed">
+      <Form key={formKey} action="" className="filter-bar boxed">
+        {f.dari && <input type="hidden" name="dari" value={f.dari} />}
+        {f.sampai && <input type="hidden" name="sampai" value={f.sampai} />}
         <label className="field grow">
           <span>Cari</span>
           <div className="input-icon">
@@ -55,107 +109,10 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
             <input className="input-text" name="q" defaultValue={f.q} placeholder="Nama atau no. HP..." />
           </div>
         </label>
+        <button type="submit" className="btn-primary-gradient">
+          Cari
+        </button>
         <ProductSelect value={produk} />
-        <label className="field">
-          <span>Segmen RFM</span>
-          <AutoSubmitSelect name="segmen" defaultValue={f.segmen}>
-            <option value="">Semua segmen</option>
-            {SEGMENTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Status</span>
-          <AutoSubmitSelect name="status" defaultValue={f.status}>
-            <option value="">Semua</option>
-            <option value="Aktif">Aktif (≤ 60 hari)</option>
-            <option value="Pasif">Pasif (61-180 hari)</option>
-            <option value="Churn">Churn (&gt; 180 hari)</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Tipe</span>
-          <AutoSubmitSelect name="tipe" defaultValue={f.tipe}>
-            <option value="">Semua</option>
-            <option value="ro">Sudah RO (≥ 2x)</option>
-            <option value="sekali">Baru 1x beli</option>
-            <option value="retur">Pernah retur / gagal kirim</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Sumber</span>
-          <AutoSubmitSelect name="sumber" defaultValue={f.sumber}>
-            <option value="">Semua sumber</option>
-            {CUSTOMER_SOURCES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Pertama beli</span>
-          <AutoSubmitSelect name="tahun" defaultValue={f.tahun}>
-            <option value="">Semua tahun</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Bulan</span>
-          <AutoSubmitInput type="month" name="bulan" defaultValue={f.bulan} />
-        </label>
-        <label className="field">
-          <span>Bulan berdasarkan</span>
-          <AutoSubmitSelect name="dasar" defaultValue={f.dasar}>
-            <option value="">Order pertama (customer baru)</option>
-            <option value="beli">Ada order di bulan itu</option>
-            <option value="terakhir">Order terakhir</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>CS terakhir</span>
-          <AutoSubmitSelect name="cs" defaultValue={f.cs}>
-            <option value="">Semua CS</option>
-            {csOptions(view).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>CRM</span>
-          <AutoSubmitSelect name="crm" defaultValue={f.crm}>
-            <option value="">Semua CRM</option>
-            {crmOptions(view, team).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Periode RFM</span>
-          <AutoSubmitSelect name="periode" defaultValue={periode}>
-            <option value="">Semua (2023 - sekarang)</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                Order tahun {y}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Kota</span>
-          <input className="input-text" name="kota" defaultValue={f.kota} placeholder="mis. Bekasi" />
-        </label>
         <label className="field">
           <span>Urutkan</span>
           <AutoSubmitSelect name="sort" defaultValue={f.sort}>
@@ -166,10 +123,123 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
             ))}
           </AutoSubmitSelect>
         </label>
-        <button type="submit" className="btn-primary-gradient">
-          Terapkan
-        </button>
+        <FilterPopup count={chips.length} resetHref={resetHref} title="Filter customer">
+          <label className="field">
+            <span>Segmen RFM</span>
+            <select className="dropdown-select" name="segmen" defaultValue={f.segmen}>
+              <option value="">Semua segmen</option>
+              {SEGMENTS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Periode RFM</span>
+            <select className="dropdown-select" name="periode" defaultValue={periode}>
+              <option value="">Semua (2023 - sekarang)</option>
+              {periode && !view.year && <option value={periode}>Rentang {periodeLabel}</option>}
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  Order tahun {y}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Status</span>
+            <select className="dropdown-select" name="status" defaultValue={f.status}>
+              {STATUS_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Tipe</span>
+            <select className="dropdown-select" name="tipe" defaultValue={f.tipe}>
+              {TIPE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Sumber</span>
+            <select className="dropdown-select" name="sumber" defaultValue={f.sumber}>
+              <option value="">Semua sumber</option>
+              {CUSTOMER_SOURCES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Pertama beli</span>
+            <select className="dropdown-select" name="tahun" defaultValue={f.tahun}>
+              <option value="">Semua tahun</option>
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Rentang tanggal berdasarkan</span>
+            <select className="dropdown-select" name="dasar" defaultValue={f.dasar}>
+              {DASAR_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>CS terakhir</span>
+            <select className="dropdown-select" name="cs" defaultValue={f.cs}>
+              <option value="">Semua CS</option>
+              {csOptions(view).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>CRM</span>
+            <select className="dropdown-select" name="crm" defaultValue={f.crm}>
+              <option value="">Semua CRM</option>
+              {crmOptions(view, team).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field span-2">
+            <span>Kota</span>
+            <input className="input-text" name="kota" defaultValue={f.kota} placeholder="mis. Bekasi" />
+          </label>
+        </FilterPopup>
       </Form>
+
+      {chips.length > 0 && (
+        <div className="filter-chips">
+          {chips.map((c) => (
+            <Link key={c.key} className="filter-chip" href={c.href} title="Hapus filter ini">
+              {c.label} <X size={13} />
+            </Link>
+          ))}
+          <Link className="link muted-small" href={resetHref}>
+            Hapus semua
+          </Link>
+        </div>
+      )}
 
       <div className="table-toolbar">
         <span>
@@ -184,7 +254,7 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
         <div className="note">
           <span>
             {formatNumber(hiddenRecent)} customer segmen ini tidak ditampilkan (juga tidak ikut Excel) karena sudah beli lagi dalam{' '}
-            {RECENT_BUY_DAYS} hari terakhir: produk lain{periode ? ` atau setelah tahun ${periode}` : ''}. Mereka tidak perlu di-blast.{' '}
+            {RECENT_BUY_DAYS} hari terakhir: produk lain{periode ? ` atau setelah periode ${periodeLabel}` : ''}. Mereka tidak perlu di-blast.{' '}
             <Link className="link" href={withParams('/customers', sp, { baru: 'ikut', page: null })}>
               Tampilkan juga
             </Link>
@@ -270,5 +340,6 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
       )}
       <Pagination page={page} totalPages={totalPages} href={(p) => withParams('/customers', sp, { page: p })} />
     </div>
+    </>
   );
 }

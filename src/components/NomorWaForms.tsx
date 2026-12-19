@@ -1,9 +1,8 @@
 'use client';
 
-import { useActionState, useRef, useState, useTransition } from 'react';
-import Form from 'next/form';
-import { ArrowDown, ArrowUp, Download, Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import { deleteNomorAction, importNomorSheet, loadNomorDay, saveNomorDay } from '@/app/(crm)/nomor-wa/actions';
+import { useActionState, useMemo, useState, useTransition } from 'react';
+import { Copy, Download, Upload } from 'lucide-react';
+import { copyLatestToDay, deleteNomorSheetRow, importNomorSheet, saveNomorRow } from '@/app/(crm)/nomor-wa/actions';
 import {
   countStatus,
   JENIS_DATA_SUGGESTIONS,
@@ -16,10 +15,11 @@ import {
   NomorStatus,
   STATUS_TONE,
 } from '@/lib/nomorWaForm';
-import type { FormState } from '@/lib/userForm';
+import { dateCell, pasteDate, readDateCell } from '@/lib/sheetCells';
 import { formatDate, formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+import { SheetColumn, SheetGrid, SheetSaveResult, SheetValues } from './SheetGrid';
 
 type Filter<T extends string> = 'all' | T;
 
@@ -29,57 +29,52 @@ function StatusPill({ status }: { status: NomorStatus }) {
 
 const cell = (n: number) => (n ? formatNumber(n) : <span className="muted-small">-</span>);
 
-/** Halaman CRUD status nomor WA: status terakhir per nomor, tabel harian, popup update harian, dan impor dari sheet. */
+/** Halaman status nomor WA: status terakhir per nomor + tabel status harian yang langsung diisi seperti spreadsheet, dan impor dari sheet. */
 export function NomorWaManager({
   month,
   records,
   latest,
   defaultTanggal,
+  exportQuery,
+  view,
 }: {
   month: string;
   records: NomorRecord[];
   latest: NomorRecord[];
   defaultTanggal: string;
+  exportQuery: string; // rentang tanggal untuk tombol Export, mis. "dari=...&sampai=..."
+  view: 'input' | 'rekap'; // sub menu: tabel isian, atau rekap
 }) {
   const [cs, setCs] = useState('all');
   const [nomor, setNomor] = useState('all');
   const [status, setStatus] = useState<Filter<NomorStatus>>('all');
   const [produk, setProduk] = useState<Filter<NomorProduct>>('all');
-  const [newestFirst, setNewestFirst] = useState(true);
-  const [editor, setEditor] = useState<{ tanggal: string; key: number } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  const [flash, setFlash] = useState('');
-
-  const shown = records.filter(
-    (r) => (cs === 'all' || r.cs === cs) && (nomor === 'all' || r.nomor === nomor) && (status === 'all' || r.status === status) && (produk === 'all' || r.produk === produk),
-  );
-  const sorted = newestFirst ? [...shown].sort((a, b) => (a.tanggal === b.tanggal ? 0 : a.tanggal < b.tanggal ? 1 : -1)) : shown;
+  const [copyDate, setCopyDate] = useState(defaultTanggal);
+  const [copyMsg, setCopyMsg] = useState('');
+  const [copying, startCopy] = useTransition();
+  const copyLatest = () =>
+    startCopy(async () => {
+      setCopyMsg('');
+      const res = await copyLatestToDay(copyDate);
+      setCopyMsg(res.error ?? res.ok ?? '');
+    });
   const nomorOptions = [...new Set([...latest.map((r) => r.nomor), ...records.map((r) => r.nomor)])].sort();
   const latestShown = latest.filter((r) => (cs === 'all' || r.cs === cs) && (produk === 'all' || r.produk === produk));
   const csOptions = [...new Set([...latest.map((r) => r.cs), ...records.map((r) => r.cs)].filter(Boolean))].sort();
 
-  const openEditor = (tanggal: string) => {
-    setFlash('');
-    setEditor({ tanggal, key: Date.now() });
-  };
+  // Urut tanggal (lama -> baru) seperti sheet; baris baru diisi di bawah.
+  const sheetRecords = useMemo(
+    () =>
+      [...records]
+        .sort((a, b) => (a.tanggal === b.tanggal ? a.id - b.id : a.tanggal < b.tanggal ? -1 : 1))
+        .map((r) => ({ id: r.id, values: toValues(r), note: r.by ? `Diubah ${r.by} ${r.at.slice(0, 16)}` : undefined })),
+    [records],
+  );
+  const columns = nomorColumns(month, csOptions, nomorOptions);
 
-  return (
-    <>
-      <section className="table-card">
-        <div className="filter-bar boxed promo-toolbar">
-          <Form action="" className="filter-bar">
-            <label className="field">
-              <span>Bulan</span>
-              <input
-                className="input-text"
-                type="month"
-                name="bulan"
-                defaultValue={month}
-                required
-                onChange={(e) => e.currentTarget.value && e.currentTarget.form?.requestSubmit()}
-              />
-            </label>
-          </Form>
+  const toolbar = (
+    <div className="filter-bar boxed promo-toolbar">
           <label className="field">
             <span>CS</span>
             <select className="dropdown-select" value={cs} onChange={(e) => setCs(e.currentTarget.value)}>
@@ -128,23 +123,18 @@ export function NomorWaManager({
             <button type="button" className="btn-ghost" onClick={() => setImportOpen(true)}>
               <Upload size={15} /> Impor
             </button>
-            <a className="btn-ghost" href={`/api/export/nomor-wa?bulan=${month}`}>
+            <a className="btn-ghost" href={`/api/export/nomor-wa?${exportQuery}`}>
               <Download size={15} /> Export
             </a>
-            <button type="button" className="btn-primary-gradient" onClick={() => openEditor(defaultTanggal)}>
-              <Plus size={15} /> Update Status Harian
-            </button>
           </div>
         </div>
+  );
 
-        {flash && (
-          <div className="promo-flash">
-            <div className="form-msg ok" role="status">
-              {flash}
-            </div>
-          </div>
-        )}
-
+  return (
+    <>
+      {view === 'rekap' ? (
+        <section className="table-card">
+          {toolbar}
         <div className="table-toolbar">
           <span>
             <strong>Status terakhir per nomor</strong> · jumlah hari per status dihitung untuk bulan yang dipilih · klik nomor untuk melihat
@@ -171,7 +161,7 @@ export function NomorWaManager({
               {latestShown.length === 0 && (
                 <tr>
                   <td colSpan={NOMOR_STATUSES.length + 5} className="empty">
-                    Belum ada nomor yang dicatat. Klik <strong>Update Status Harian</strong> atau <strong>Impor</strong>.
+                    Belum ada nomor yang dicatat. Isi di tabel Status harian di bawah, atau klik <strong>Impor</strong>.
                   </td>
                 </tr>
               )}
@@ -201,117 +191,55 @@ export function NomorWaManager({
             </tbody>
           </table>
         </div>
-      </section>
-
-      <section className="table-card">
-        <div className="table-toolbar">
-          <span>
+        </section>
+      ) : (
+      <SheetGrid
+        name="nomor"
+        records={sheetRecords}
+        columns={columns}
+        defaults={{
+          ...EMPTY,
+          tanggal: dateCell(defaultTanggal),
+          cs: cs === 'all' ? '' : cs,
+          status: status === 'all' ? 'Aktif' : status,
+          produk: produk === 'all' ? 'GM' : produk,
+        }}
+        required={['tanggal', 'nomor']}
+        save={(id, v) => saveRow(id, v, month)}
+        remove={deleteNomorSheetRow}
+        deleteLabel={(v) => `status ${v.nomor} tanggal ${v.tanggal}`}
+        filter={(v) =>
+          (cs === 'all' || v.cs === cs) && (nomor === 'all' || v.nomor === nomor) && (status === 'all' || v.status === status) && (produk === 'all' || v.produk === produk)
+        }
+        title={
+          <>
             <strong>Status harian</strong>
-            {nomor !== 'all' && ` · ${nomor}`} · {sorted.length} data
-          </span>
-          {nomor !== 'all' && (
-            <button type="button" className="link" onClick={() => setNomor('all')}>
-              Tampilkan semua nomor
+            {nomor !== 'all' && ` · ${nomor}`} · langsung ketik di tabel
+          </>
+        }
+        toolbar={
+          <>
+            {toolbar}
+          <div className="filter-bar boxed sheet-copy-bar">
+            <label className="field">
+              <span>Salin status terakhir ke tanggal</span>
+              <input className="input-text" type="date" value={copyDate} onChange={(e) => setCopyDate(e.currentTarget.value)} />
+            </label>
+            <button type="button" className="btn-ghost" disabled={copying || !copyDate} onClick={copyLatest}>
+              <Copy size={15} /> {copying ? 'Menyalin...' : 'Salin semua nomor'}
             </button>
-          )}
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table compact promo-table">
-            <thead>
-              <tr>
-                <th aria-sort={newestFirst ? 'descending' : 'ascending'}>
-                  <button type="button" className="th-sort" onClick={() => setNewestFirst((v) => !v)} title="Urutkan tanggal">
-                    Tanggal {newestFirst ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
-                  </button>
-                </th>
-                <th>Nomor</th>
-                <th>CS</th>
-                <th>Status</th>
-                <th>Produk</th>
-                <th>Metode</th>
-                <th>Jenis Data</th>
-                <th>Jumlah</th>
-                <th>Catatan</th>
-                <th>Diubah</th>
-                <th className="num">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.length === 0 && (
-                <tr>
-                  <td colSpan={11} className="empty">
-                    Belum ada data yang cocok di bulan ini.
-                  </td>
-                </tr>
-              )}
-              {sorted.map((r) => {
-                const label = `${r.nomor} tanggal ${formatDate(r.tanggal)}`;
-                return (
-                  <tr key={r.id}>
-                    <td className="nowrap strong">{formatDate(r.tanggal)}</td>
-                    <td className="nowrap">{r.nomor}</td>
-                    <td className="nowrap">{r.cs || <span className="muted-small">-</span>}</td>
-                    <td>
-                      <StatusPill status={r.status} />
-                    </td>
-                    <td className="nowrap">{nomorProductLabel(r.produk)}</td>
-                    <td>{r.metode || <span className="muted-small">-</span>}</td>
-                    <td>{r.jenisData || <span className="muted-small">-</span>}</td>
-                    <td>{r.jumlah || <span className="muted-small">-</span>}</td>
-                    <td className="respon-text">{r.catatan || <span className="muted-small">-</span>}</td>
-                    <td className="nowrap muted-small">
-                      {r.by || '-'}
-                      <div>
-                        {formatDate(r.at.slice(0, 10))} {r.at.slice(11, 16)}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button
-                          type="button"
-                          className="icon-link"
-                          onClick={() => openEditor(r.tanggal)}
-                          title="Edit status tanggal ini"
-                          aria-label={`Edit status ${label}`}
-                        >
-                          <Pencil size={15} />
-                        </button>
-                        <form
-                          action={deleteNomorAction}
-                          onSubmit={(e) => {
-                            if (!confirm(`Hapus status ${label}?`)) e.preventDefault();
-                          }}
-                        >
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="icon-link danger" title="Hapus" aria-label={`Hapus status ${label}`}>
-                            <Trash2 size={15} />
-                          </button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <Modal open={!!editor} onClose={() => setEditor(null)} title="Update Status Nomor Harian">
-        {editor && (
-          <DayForm
-            key={editor.key}
-            initialTanggal={editor.tanggal}
-            initialDay={records.filter((r) => r.tanggal === editor.tanggal)}
-            latest={latest}
-            onCancel={() => setEditor(null)}
-            onSaved={(msg) => {
-              setEditor(null);
-              setFlash(msg);
-            }}
-          />
-        )}
-      </Modal>
+            {copyMsg && <span className="muted-small">{copyMsg}</span>}
+          </div>
+          </>
+        }
+        help={
+          <>
+            Satu baris = status satu nomor di satu tanggal. Update harian: klik <strong>Salin semua nomor</strong> untuk mengisi tanggal itu dengan
+            status terakhir tiap nomor (yang aktif 7 hari terakhir), lalu ubah yang berbeda di tabel. Nomor baru: ketik di baris kosong.
+          </>
+        }
+      />
+      )}
       <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Impor dari Google Sheet">
         {importOpen && <ImportNomorForm defaultYear={Number(month.slice(0, 4))} />}
       </Modal>
@@ -319,166 +247,45 @@ export function NomorWaManager({
   );
 }
 
-interface Row {
-  nomor: string;
-  cs: string;
-  jumlah: string;
-  status: NomorStatus;
-  produk: NomorProduct;
-  metode: string;
-  jenis: string;
-  catatan: string;
-  pakai: boolean;
-  saved: boolean; // sudah tersimpan untuk tanggal ini
-  fixed: boolean; // nomor yang sudah dikenal: tidak bisa diketik ulang
-}
+// ================= Kolom tabel isian =================
 
-const dayDiff = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+const EMPTY: SheetValues = { tanggal: '', nomor: '', cs: '', status: 'Aktif', produk: 'GM', metode: '', jenis: '', jumlah: '', catatan: '' };
 
-/**
- * Baris isian satu tanggal: yang sudah tersimpan untuk tanggal itu, lalu nomor lain dengan status terakhirnya.
- * Nomor lain otomatis dicentang bila terakhir dicatat dalam 7 hari dari tanggal itu (nomor lama tidak ikut tercatat).
- */
-function buildRows(tanggal: string, day: NomorRecord[], latest: NomorRecord[]): Row[] {
-  const rows: Row[] = day.map((r) => ({ nomor: r.nomor, cs: r.cs, jumlah: r.jumlah, status: r.status, produk: r.produk, metode: r.metode, jenis: r.jenisData, catatan: r.catatan, pakai: true, saved: true, fixed: true }));
-  for (const r of latest) {
-    if (rows.some((x) => x.nomor === r.nomor)) continue;
-    rows.push({ nomor: r.nomor, cs: r.cs, jumlah: '', status: r.status, produk: r.produk, metode: r.metode, jenis: r.jenisData, catatan: '', pakai: !day.length && dayDiff(r.tanggal, tanggal) <= 7, saved: false, fixed: true });
-  }
-  return rows;
-}
-
-const emptyRow = (): Row => ({ nomor: '', cs: '', jumlah: '', status: 'Aktif', produk: 'GM', metode: 'Manual', jenis: '', catatan: '', pakai: true, saved: false, fixed: false });
-
-function DayForm({
-  initialTanggal,
-  initialDay,
-  latest,
-  onCancel,
-  onSaved,
-}: {
-  initialTanggal: string;
-  initialDay: NomorRecord[];
-  latest: NomorRecord[];
-  onCancel: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const [tanggal, setTanggal] = useState(initialTanggal);
-  const [rows, setRows] = useState<Row[]>(() => {
-    const built = buildRows(initialTanggal, initialDay, latest);
-    return built.length ? built : [emptyRow()];
-  });
-  const [loading, startLoading] = useTransition();
-  const current = useRef(initialTanggal);
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const result = await saveNomorDay(prev, fd);
-    if (result?.ok) onSaved(result.ok);
-    return result;
-  }, undefined);
-
-  const changeTanggal = (v: string) => {
-    setTanggal(v);
-    current.current = v;
-    if (!v) return;
-    startLoading(async () => {
-      const day = await loadNomorDay(v);
-      if (current.current !== v) return; // tanggal sudah diganti lagi
-      const built = buildRows(v, day, latest);
-      setRows(built.length ? built : [emptyRow()]);
-    });
+function toValues(r: NomorRecord): SheetValues {
+  return {
+    tanggal: dateCell(r.tanggal),
+    nomor: r.nomor,
+    cs: r.cs,
+    status: r.status,
+    produk: r.produk,
+    metode: r.metode,
+    jenis: r.jenisData,
+    jumlah: r.jumlah,
+    catatan: r.catatan,
   };
-  const update = (i: number, patch: Partial<Row>) => setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const savedCount = rows.filter((r) => r.saved).length;
+}
 
-  return (
-    <form action={action} className="auth-form">
-      <input type="hidden" name="rows" value={rows.length} />
-      <div className="form-row">
-        <label className="field">
-          <span>Tanggal</span>
-          <input className="input-text" type="date" name="tanggal" value={tanggal} onChange={(e) => changeTanggal(e.currentTarget.value)} required />
-        </label>
-        <div className="field">
-          <span>Keterangan</span>
-          <div className="muted-small nomor-day-note">
-            {loading
-              ? 'Memuat data tanggal ini...'
-              : savedCount
-                ? `Tanggal ini sudah diisi (${savedCount} nomor). Perubahan akan menimpa.`
-                : 'Belum diisi. Status diisi dari catatan terakhir tiap nomor.'}
-          </div>
-        </div>
-      </div>
+function nomorColumns(month: string, csList: string[], nomorList: string[]): SheetColumn[] {
+  return [
+    { key: 'tanggal', label: 'Tanggal', width: 108, kind: 'text', sticky: true, bold: true, placeholder: 'tgl', max: 20, paste: pasteDate(month) },
+    { key: 'nomor', label: 'Nomor', width: 140, kind: 'text', sticky: true, list: nomorList, placeholder: '628...', max: 20 },
+    { key: 'cs', label: 'CS', width: 120, kind: 'text', upper: true, list: csList, max: 100 },
+    { key: 'status', label: 'Status', width: 120, kind: 'select', bold: true, options: NOMOR_STATUSES.map((x) => ({ value: x, label: x })) },
+    { key: 'produk', label: 'Produk', width: 150, kind: 'select', options: NOMOR_PRODUCTS.map((p) => ({ value: p.code, label: p.label })) },
+    { key: 'metode', label: 'Metode', width: 110, kind: 'text', list: METODE_SUGGESTIONS, max: 50 },
+    { key: 'jenis', label: 'Jenis Data', width: 140, kind: 'text', list: JENIS_DATA_SUGGESTIONS, max: 100 },
+    { key: 'jumlah', label: 'Jumlah', width: 120, kind: 'text', placeholder: 'mis. 100 nomor', max: 100 },
+    { key: 'catatan', label: 'Catatan', width: 220, kind: 'area', max: 300 },
+  ];
+}
 
-      <div className="nomor-rows">
-        {rows.map((r, i) => (
-          <div key={i} className={`nomor-row${r.pakai ? '' : ' off'}`}>
-            <label className="check-field" title="Catat nomor ini di tanggal ini">
-              <input type="checkbox" name={`pakai_${i}`} value="1" checked={r.pakai} onChange={(e) => update(i, { pakai: e.currentTarget.checked })} />
-            </label>
-            <input
-              className="input-text"
-              name={`nomor_${i}`}
-              value={r.nomor}
-              onChange={(e) => update(i, { nomor: e.currentTarget.value })}
-              placeholder="628..."
-              inputMode="tel"
-              aria-label="Nomor WA"
-              readOnly={r.fixed}
-            />
-            <select className="dropdown-select" name={`status_${i}`} value={r.status} onChange={(e) => update(i, { status: e.currentTarget.value as NomorStatus })} aria-label="Status">
-              {NOMOR_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <select className="dropdown-select" name={`produk_${i}`} value={r.produk} onChange={(e) => update(i, { produk: e.currentTarget.value as NomorProduct })} aria-label="Produk">
-              {NOMOR_PRODUCTS.map((p) => (
-                <option key={p.code} value={p.code}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-            <div className="nomor-extra">
-              <input className="input-text" name={`cs_${i}`} list="nomor-cs" value={r.cs} onChange={(e) => update(i, { cs: e.currentTarget.value })} placeholder="CS" aria-label="CS pemegang nomor" maxLength={100} />
-              <input className="input-text" name={`metode_${i}`} list="nomor-metode" value={r.metode} onChange={(e) => update(i, { metode: e.currentTarget.value })} placeholder="Metode" aria-label="Metode" maxLength={50} />
-              <input className="input-text" name={`jumlah_${i}`} value={r.jumlah} onChange={(e) => update(i, { jumlah: e.currentTarget.value })} placeholder="Jumlah (mis. 100 nomor)" aria-label="Jumlah" maxLength={100} />
-              <input className="input-text" name={`jenis_${i}`} list="nomor-jenis" value={r.jenis} onChange={(e) => update(i, { jenis: e.currentTarget.value })} placeholder="Jenis data" aria-label="Jenis data" maxLength={100} />
-              <input className="input-text" name={`catatan_${i}`} value={r.catatan} onChange={(e) => update(i, { catatan: e.currentTarget.value })} placeholder="Catatan (opsional)" aria-label="Catatan" maxLength={300} />
-            </div>
-          </div>
-        ))}
-        <datalist id="nomor-cs">
-          {[...new Set(latest.map((x) => x.cs).filter(Boolean))].map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-        <datalist id="nomor-jenis">
-          {JENIS_DATA_SUGGESTIONS.map((j) => (
-            <option key={j} value={j} />
-          ))}
-        </datalist>
-        <datalist id="nomor-metode">
-          {METODE_SUGGESTIONS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      </div>
-      <button type="button" className="link" onClick={() => setRows((prev) => [...prev, emptyRow()])}>
-        <Plus size={14} /> Tambah nomor baru
-      </button>
-      <p className="muted-small">Nomor yang tidak dicentang tidak dicatat di tanggal ini (bila sebelumnya sudah tercatat, akan dihapus).</p>
-
-      <FormMessage state={state} />
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          Batal
-        </button>
-        <SubmitButton pending="Menyimpan...">Simpan</SubmitButton>
-      </div>
-    </form>
-  );
+/** Ubah isian sel tanggal ke format asli lalu simpan. */
+async function saveRow(id: number | null, v: SheetValues, month: string): Promise<SheetSaveResult> {
+  const tanggal = readDateCell(v.tanggal, month);
+  if (!tanggal) return { error: 'Tanggal tidak terbaca. Contoh: 05/12/2026, 5 Des, atau 5.' };
+  const result = await saveNomorRow(id, { ...v, tanggal });
+  if (result.error) return result;
+  return { id: result.id, values: { tanggal: dateCell(tanggal), nomor: result.nomor ?? v.nomor } };
 }
 
 function ImportNomorForm({ defaultYear }: { defaultYear: number }) {

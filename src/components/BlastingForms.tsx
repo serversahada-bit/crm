@@ -1,9 +1,8 @@
 'use client';
 
-import { Fragment, useActionState, useState } from 'react';
-import Form from 'next/form';
-import { ArrowDown, ArrowUp, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { deleteBlastAction, saveBlast } from '@/app/(crm)/blasting/actions';
+import { useMemo, useState } from 'react';
+import { Download, Search } from 'lucide-react';
+import { deleteBlastRow, saveBlastRow } from '@/app/(crm)/blasting/actions';
 import {
   BLAST_PRODUCTS,
   BLAST_RITME,
@@ -15,15 +14,12 @@ import {
   BlastType,
   deliveryRate,
   sumBlast,
-  timeRange,
 } from '@/lib/blastingForm';
 import { parseMoney } from '@/lib/promoForm';
-import type { FormState } from '@/lib/userForm';
-import { formatDate, formatNumber, formatPercent } from '@/utils/formatters';
-import { FormMessage, SubmitButton } from './AuthForms';
-import { Modal } from './Modal';
+import { dateCell, pasteDate, readDateCell, readTimeCell, timeCell } from '@/lib/sheetCells';
+import { formatNumber, formatPercent } from '@/utils/formatters';
+import { SheetColumn, SheetGrid, SheetSaveResult, SheetValues } from './SheetGrid';
 
-const num = (n: number) => (n ? formatNumber(n) : '');
 const cell = (n: number) => (n ? formatNumber(n) : <span className="muted-small">-</span>);
 const rateText = (v: { jumlah: number; terblast: number }) => {
   const rate = deliveryRate(v);
@@ -42,25 +38,26 @@ function TotalCells({ t }: { t: BlastTotals }) {
 
 type Filter<T extends string> = 'all' | T;
 
-/** Halaman CRUD jadwal blasting: rekap per CS, tabel per kegiatan blast, dan popup tambah/edit. */
+/** Halaman jadwal blasting: rekap per CS + tabel kegiatan blast yang langsung diisi seperti spreadsheet. */
 export function BlastingManager({
   month,
   records,
   suggestions,
   defaultTanggal,
+  exportQuery,
+  view,
 }: {
   month: string;
   records: BlastRecord[];
   suggestions: { cs: string[]; nomorWa: string[] };
   defaultTanggal: string;
+  exportQuery: string; // rentang tanggal untuk tombol Export, mis. "dari=...&sampai=..."
+  view: 'input' | 'rekap'; // sub menu: tabel isian, atau rekap
 }) {
   const [cs, setCs] = useState('all');
   const [tipe, setTipe] = useState<Filter<BlastType>>('all');
   const [produk, setProduk] = useState<Filter<BlastProduct>>('all');
   const [query, setQuery] = useState('');
-  const [newestFirst, setNewestFirst] = useState(true);
-  const [editor, setEditor] = useState<{ record: BlastRecord | null; key: number } | null>(null);
-  const [flash, setFlash] = useState('');
 
   // Rekap mengikuti filter tipe, produk & pencarian; tabel juga mengikuti filter CS.
   const q = query.trim().toLowerCase();
@@ -70,37 +67,24 @@ export function BlastingManager({
       (produk === 'all' || r.produk === produk) &&
       (!q || `${r.data} ${r.ritme} ${r.nomorWa} ${r.feedback}`.toLowerCase().includes(q)),
   );
-  const shown = scoped.filter((r) => cs === 'all' || r.cs === cs);
-  const sorted = newestFirst ? [...shown].sort((a, b) => (a.tanggal === b.tanggal ? 0 : a.tanggal < b.tanggal ? 1 : -1)) : shown;
 
   const byCs = new Map<string, BlastRecord[]>();
   for (const r of scoped) byCs.set(r.cs, [...(byCs.get(r.cs) ?? []), r]);
   const rekapRows = [...byCs.entries()].map(([name, list]) => ({ name, totals: sumBlast(list) })).sort((a, b) => a.name.localeCompare(b.name));
   const csOptions = [...new Set(records.map((r) => r.cs))].sort();
 
-  const openEditor = (record: BlastRecord | null) => {
-    setFlash('');
-    setEditor({ record, key: Date.now() });
-  };
-  const cols = 12;
+  // Urut tanggal (lama -> baru) seperti sheet; baris baru diisi di bawah.
+  const sheetRecords = useMemo(
+    () =>
+      [...records]
+        .sort((a, b) => (a.tanggal === b.tanggal ? a.id - b.id : a.tanggal < b.tanggal ? -1 : 1))
+        .map((r) => ({ id: r.id, values: toValues(r), note: r.by ? `Diubah ${r.by} ${r.at.slice(0, 16)}` : undefined })),
+    [records],
+  );
+  const columns = useMemo(() => blastColumns(month, suggestions), [month, suggestions]);
 
-  return (
-    <>
-      <section className="table-card">
-        <div className="filter-bar boxed promo-toolbar">
-          <Form action="" className="filter-bar">
-            <label className="field">
-              <span>Bulan</span>
-              <input
-                className="input-text"
-                type="month"
-                name="bulan"
-                defaultValue={month}
-                required
-                onChange={(e) => e.currentTarget.value && e.currentTarget.form?.requestSubmit()}
-              />
-            </label>
-          </Form>
+  const toolbar = (
+    <div className="filter-bar boxed promo-toolbar">
           <label className="field">
             <span>Nama CS</span>
             <select className="dropdown-select" value={cs} onChange={(e) => setCs(e.currentTarget.value)}>
@@ -142,23 +126,18 @@ export function BlastingManager({
             </div>
           </label>
           <div className="promo-toolbar-actions">
-            <a className="btn-ghost" href={`/api/export/blasting?bulan=${month}`}>
+            <a className="btn-ghost" href={`/api/export/blasting?${exportQuery}`}>
               <Download size={15} /> Export
             </a>
-            <button type="button" className="btn-primary-gradient" onClick={() => openEditor(null)}>
-              <Plus size={15} /> Tambah Blast
-            </button>
           </div>
         </div>
+  );
 
-        {flash && (
-          <div className="promo-flash">
-            <div className="form-msg ok" role="status">
-              {flash}
-            </div>
-          </div>
-        )}
-
+  return (
+    <>
+      {view === 'rekap' ? (
+        <section className="table-card">
+          {toolbar}
         <div className="table-toolbar">
           <span>
             <strong>Rekap per CS</strong>
@@ -208,311 +187,98 @@ export function BlastingManager({
             )}
           </table>
         </div>
-      </section>
-
-      <section className="table-card">
-        <div className="table-toolbar">
-          <span>
+        </section>
+      ) : (
+      <SheetGrid
+        toolbar={toolbar}
+        name="blast"
+        records={sheetRecords}
+        columns={columns}
+        defaults={{
+          ...EMPTY,
+          tanggal: dateCell(defaultTanggal),
+          cs: cs === 'all' ? '' : cs,
+          tipe: tipe === 'all' ? 'Promo' : tipe,
+          produk: produk === 'all' ? 'GM' : produk,
+        }}
+        required={['tanggal', 'cs', 'data']}
+        save={(id, v) => saveRow(id, v, month)}
+        remove={deleteBlastRow}
+        deleteLabel={(v) => `blast ${v.cs} - ${blastProductLabel(v.produk)} ${v.tanggal}`}
+        filter={(v) =>
+          (cs === 'all' || v.cs === cs) &&
+          (tipe === 'all' || v.tipe === tipe) &&
+          (produk === 'all' || v.produk === produk) &&
+          (!q || `${v.data} ${v.ritme} ${v.nomor_wa} ${v.feedback}`.toLowerCase().includes(q))
+        }
+        title={
+          <>
             <strong>Jadwal blasting</strong>
-            {cs !== 'all' && ` · ${cs}`} · {sorted.length} data
-          </span>
-          {cs !== 'all' && (
-            <button type="button" className="link" onClick={() => setCs('all')}>
-              Tampilkan semua CS
-            </button>
-          )}
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table compact promo-table">
-            <thead>
-              <tr>
-                <th aria-sort={newestFirst ? 'descending' : 'ascending'}>
-                  <button type="button" className="th-sort" onClick={() => setNewestFirst((v) => !v)} title="Urutkan tanggal">
-                    Tanggal {newestFirst ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
-                  </button>
-                </th>
-                <th>Nama CS</th>
-                <th>Tipe</th>
-                <th>Produk</th>
-                <th>Data</th>
-                <th>Jam</th>
-                <th className="num">Jumlah</th>
-                <th className="num">Ter-Blast</th>
-                <th className="num">%</th>
-                <th>Nomor WA</th>
-                <th>Diubah</th>
-                <th className="num">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.length === 0 && (
-                <tr>
-                  <td colSpan={cols} className="empty">
-                    Belum ada data yang cocok. Klik <strong>Tambah Blast</strong> untuk mengisi.
-                  </td>
-                </tr>
-              )}
-              {sorted.map((r) => {
-                const label = `${r.cs} - ${blastProductLabel(r.produk)} ${formatDate(r.tanggal)}`;
-                return (
-                  <tr key={r.id}>
-                    <td className="nowrap strong">{formatDate(r.tanggal)}</td>
-                    <td className="nowrap">{r.cs}</td>
-                    <td className="nowrap">
-                      {r.tipe}
-                      {r.ritme && <div className="muted-small">{r.ritme}</div>}
-                    </td>
-                    <td className="nowrap">{blastProductLabel(r.produk)}</td>
-                    <td>
-                      {r.data}
-                      {r.feedback && <div className="muted-small">Feedback: {r.feedback}</div>}
-                    </td>
-                    <td className="nowrap">{timeRange(r.mulai, r.selesai) || <span className="muted-small">-</span>}</td>
-                    <TotalCells t={{ blast: 1, jumlah: r.jumlah, terblast: r.terblast }} />
-                    <td className="nowrap">{r.nomorWa || <span className="muted-small">-</span>}</td>
-                    <td className="nowrap muted-small">
-                      {r.by || '-'}
-                      <div>
-                        {formatDate(r.at.slice(0, 10))} {r.at.slice(11, 16)}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="icon-link" onClick={() => openEditor(r)} title="Edit" aria-label={`Edit blast ${label}`}>
-                          <Pencil size={15} />
-                        </button>
-                        <form
-                          action={deleteBlastAction}
-                          onSubmit={(e) => {
-                            if (!confirm(`Hapus blast ${label}?`)) e.preventDefault();
-                          }}
-                        >
-                          <input type="hidden" name="id" value={r.id} />
-                          <button type="submit" className="icon-link danger" title="Hapus" aria-label={`Hapus blast ${label}`}>
-                            <Trash2 size={15} />
-                          </button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            {sorted.length > 0 && (
-              <tfoot>
-                <tr>
-                  <th colSpan={6}>Total ({sorted.length} blast)</th>
-                  <TotalCells t={sumBlast(sorted)} />
-                  <td colSpan={3} />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </section>
-
-      <Modal open={!!editor} onClose={() => setEditor(null)} title={editor?.record ? 'Edit Jadwal Blasting' : 'Tambah Jadwal Blasting'}>
-        {editor && (
-          <BlastForm
-            key={editor.key}
-            record={editor.record}
-            suggestions={suggestions}
-            defaults={{ tanggal: defaultTanggal, cs: cs === 'all' ? '' : cs, tipe: tipe === 'all' ? 'Promo' : tipe, produk: produk === 'all' ? 'GM' : produk }}
-            onCancel={() => setEditor(null)}
-            onSaved={(msg) => {
-              setEditor(null);
-              setFlash(msg);
-            }}
-          />
-        )}
-      </Modal>
+            {cs !== 'all' && ` · ${cs}`} · langsung ketik di tabel
+          </>
+        }
+        footer={(rows) => {
+          const t = rows.reduce((s, v) => ({ jumlah: s.jumlah + parseMoney(v.jumlah), terblast: s.terblast + parseMoney(v.terblast) }), { jumlah: 0, terblast: 0 });
+          return { jumlah: formatNumber(t.jumlah), terblast: formatNumber(t.terblast), persen: rateText(t) };
+        }}
+        help={
+          <>
+            Baris baru tersimpan begitu Tanggal, Nama CS & Data terisi. Tanggal boleh 05/12/2026, 5 Des, atau cukup 5. Jam boleh 08.00, 8:00, atau
+            0800. Ritme hanya diisi untuk tipe Ritme.
+          </>
+        }
+      />
+      )}
     </>
   );
 }
 
-interface Sticky {
-  tanggal: string;
-  cs: string;
-  produk: BlastProduct;
-  ritme: string;
-  nomorWa: string;
+// ================= Kolom tabel isian =================
+
+const EMPTY = { tanggal: '', cs: '', tipe: 'Promo', ritme: '', produk: 'GM', data: '', mulai: '', selesai: '', jumlah: '', terblast: '', nomor_wa: '', feedback: '' };
+
+function toValues(r: BlastRecord): SheetValues {
+  return {
+    tanggal: dateCell(r.tanggal),
+    cs: r.cs,
+    tipe: r.tipe,
+    ritme: r.ritme,
+    produk: r.produk,
+    data: r.data,
+    mulai: timeCell(r.mulai),
+    selesai: timeCell(r.selesai),
+    jumlah: r.jumlah ? formatNumber(r.jumlah) : '',
+    terblast: r.terblast ? formatNumber(r.terblast) : '',
+    nomor_wa: r.nomorWa,
+    feedback: r.feedback,
+  };
 }
 
-/** Isian satu kegiatan blast. "Simpan & tambah lagi" mengosongkan isian blast tapi tetap memakai tanggal, CS, tipe, produk & nomor WA. */
-function BlastForm({
-  record,
-  suggestions,
-  defaults,
-  onCancel,
-  onSaved,
-}: {
-  record: BlastRecord | null;
-  suggestions: { cs: string[]; nomorWa: string[] };
-  defaults: { tanggal: string; cs: string; tipe: BlastType; produk: BlastProduct };
-  onCancel: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const [tipe, setTipe] = useState<BlastType>(record?.tipe ?? defaults.tipe);
-  const [sticky, setSticky] = useState<Sticky>(() => ({
-    tanggal: record?.tanggal ?? defaults.tanggal,
-    cs: record?.cs ?? defaults.cs,
-    produk: record?.produk ?? defaults.produk,
-    ritme: record?.ritme ?? '',
-    nomorWa: record?.nomorWa ?? '',
-  }));
-  const [round, setRound] = useState(0); // naik setiap "tambah lagi" supaya isian lain kosong kembali
-  const [jumlah, setJumlah] = useState(num(record?.jumlah ?? 0));
-  const [terblast, setTerblast] = useState(num(record?.terblast ?? 0));
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const result = await saveBlast(prev, fd);
-    if (!result?.ok) return result;
-    if (fd.get('lanjut') !== '1') {
-      onSaved(result.ok);
-      return result;
-    }
-    const text = (name: string) => String(fd.get(name) ?? '');
-    setSticky({ tanggal: text('tanggal'), cs: text('cs'), produk: text('produk') as BlastProduct, ritme: text('ritme'), nomorWa: text('nomor_wa') });
-    setJumlah('');
-    setTerblast('');
-    setRound((r) => r + 1);
-    return { ok: `${result.ok} Silakan isi blast berikutnya.` };
-  }, undefined);
+function blastColumns(month: string, suggestions: { cs: string[]; nomorWa: string[] }): SheetColumn[] {
+  return [
+    { key: 'tanggal', label: 'Tanggal', width: 108, kind: 'text', sticky: true, bold: true, placeholder: 'tgl', max: 20, paste: pasteDate(month) },
+    { key: 'cs', label: 'Nama CS', width: 120, kind: 'text', sticky: true, upper: true, list: suggestions.cs, placeholder: 'NAMA CS', max: 100 },
+    { key: 'tipe', label: 'Tipe', width: 112, kind: 'select', options: BLAST_TYPES.map((t) => ({ value: t, label: t })) },
+    { key: 'ritme', label: 'Ritme', width: 130, kind: 'text', list: BLAST_RITME, max: 50, disabled: (v) => v.tipe !== 'Ritme' },
+    { key: 'produk', label: 'Produk', width: 150, kind: 'select', options: BLAST_PRODUCTS.map((p) => ({ value: p.code, label: p.label })) },
+    { key: 'data', label: 'Data', width: 200, kind: 'area', placeholder: 'mis. RO 1 UP SEPT', max: 200 },
+    { key: 'mulai', label: 'Mulai', width: 70, kind: 'text', placeholder: '08.00', max: 5 },
+    { key: 'selesai', label: 'Selesai', width: 70, kind: 'text', placeholder: '10.00', max: 5 },
+    { key: 'jumlah', label: 'Jumlah Data', width: 96, kind: 'num' },
+    { key: 'terblast', label: 'Ter-Blast', width: 96, kind: 'num' },
+    { key: 'persen', label: '% Terkirim', width: 86, kind: 'calc', calc: (v) => rateText({ jumlah: parseMoney(v.jumlah), terblast: parseMoney(v.terblast) }) },
+    { key: 'nomor_wa', label: 'Nomor WA', width: 140, kind: 'text', upper: true, list: ['MEKARI', ...suggestions.nomorWa.filter((w) => w !== 'MEKARI')], max: 50 },
+    { key: 'feedback', label: 'Feedback', width: 220, kind: 'area', max: 500 },
+  ];
+}
 
-  const rate = rateText({ jumlah: parseMoney(jumlah), terblast: parseMoney(terblast) });
-
-  return (
-    <form action={action} className="auth-form">
-      {record && <input type="hidden" name="id" value={record.id} />}
-      <Fragment key={round}>
-        <div className="form-row">
-          <label className="field">
-            <span>Tanggal</span>
-            <input className="input-text" type="date" name="tanggal" defaultValue={sticky.tanggal} required />
-          </label>
-          <label className="field">
-            <span>Nama CS</span>
-            <input className="input-text" name="cs" list="blast-cs" defaultValue={sticky.cs} placeholder="mis. SHERLY" autoComplete="off" required />
-            <datalist id="blast-cs">
-              {suggestions.cs.map((n) => (
-                <option key={n} value={n} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <div className="form-row">
-          <label className="field">
-            <span>Tipe Blasting</span>
-            <select className="dropdown-select" name="tipe" value={tipe} onChange={(e) => setTipe(e.currentTarget.value as BlastType)}>
-              {BLAST_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Ritme{tipe === 'Ritme' ? '' : ' (khusus tipe Ritme)'}</span>
-            <input
-              className="input-text"
-              name="ritme"
-              list="blast-ritme"
-              defaultValue={sticky.ritme}
-              disabled={tipe !== 'Ritme'}
-              placeholder={tipe === 'Ritme' ? 'mis. Tanya Kabar' : '-'}
-              maxLength={50}
-              autoComplete="off"
-            />
-            <datalist id="blast-ritme">
-              {BLAST_RITME.map((r) => (
-                <option key={r} value={r} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <div className="form-row">
-          <label className="field">
-            <span>Produk</span>
-            <select className="dropdown-select" name="produk" defaultValue={sticky.produk}>
-              {BLAST_PRODUCTS.map((p) => (
-                <option key={p.code} value={p.code}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Data</span>
-            <input className="input-text" name="data" defaultValue={record?.data ?? ''} placeholder="mis. RO 1 UP SEPT" maxLength={200} autoComplete="off" required />
-          </label>
-        </div>
-        <div className="form-row">
-          <label className="field">
-            <span>Mulai Blast</span>
-            <input className="input-text" type="time" name="mulai" defaultValue={record?.mulai ?? ''} />
-          </label>
-          <label className="field">
-            <span>Selesai Blast</span>
-            <input className="input-text" type="time" name="selesai" defaultValue={record?.selesai ?? ''} />
-          </label>
-        </div>
-        <div className="promo-fields">
-          <label className="field">
-            <span>Jumlah Data</span>
-            <input
-              className="input-text num"
-              name="jumlah"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="0"
-              value={jumlah}
-              onChange={(e) => setJumlah(num(parseMoney(e.currentTarget.value)))}
-            />
-          </label>
-          <label className="field">
-            <span>Data Ter-Blast</span>
-            <input
-              className="input-text num"
-              name="terblast"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="0"
-              value={terblast}
-              onChange={(e) => setTerblast(num(parseMoney(e.currentTarget.value)))}
-            />
-          </label>
-          <label className="field">
-            <span>Nomor WA</span>
-            <input className="input-text" name="nomor_wa" list="blast-wa" defaultValue={sticky.nomorWa} placeholder="MEKARI / 628..." maxLength={50} autoComplete="off" />
-            <datalist id="blast-wa">
-              {['MEKARI', ...suggestions.nomorWa.filter((w) => w !== 'MEKARI')].map((w) => (
-                <option key={w} value={w} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <label className="field">
-          <span>Feedback (opsional)</span>
-          <textarea className="input-text" name="feedback" rows={2} maxLength={500} defaultValue={record?.feedback ?? ''} placeholder="mis. tidak ada respon" />
-        </label>
-      </Fragment>
-      <div className="note">
-        <span>
-          Terkirim: <strong>{rate || '-'}</strong> dari jumlah data
-        </span>
-      </div>
-
-      <FormMessage state={state} />
-      <div className="modal-actions">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
-          Batal
-        </button>
-        {!record && (
-          <button type="submit" name="lanjut" value="1" className="btn-ghost">
-            Simpan & tambah lagi
-          </button>
-        )}
-        <SubmitButton pending="Menyimpan...">{record ? 'Simpan perubahan' : 'Simpan'}</SubmitButton>
-      </div>
-    </form>
-  );
+/** Ubah isian sel ke format form (tanggal ISO, jam HH:MM) lalu simpan. */
+async function saveRow(id: number | null, v: SheetValues, month: string): Promise<SheetSaveResult> {
+  const tanggal = readDateCell(v.tanggal, month);
+  if (!tanggal) return { error: 'Tanggal tidak terbaca. Contoh: 05/12/2026, 5 Des, atau 5.' };
+  const mulai = readTimeCell(v.mulai);
+  const selesai = readTimeCell(v.selesai);
+  if (mulai === null || selesai === null) return { error: 'Format jam tidak valid, contoh 08.00 atau 13.30.' };
+  const result = await saveBlastRow(id, { ...v, tanggal, mulai, selesai });
+  return result.error ? result : { ...result, values: { tanggal: dateCell(tanggal), mulai: timeCell(mulai), selesai: timeCell(selesai) } };
 }

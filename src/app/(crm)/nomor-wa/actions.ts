@@ -2,8 +2,8 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { deleteNomorRow, findDay, replaceDay, upsertRows } from '@/lib/nomorWa';
-import { isNomorProduct, isNomorStatus, NomorInput, NomorRecord, parseNomorSheet } from '@/lib/nomorWaForm';
+import { deleteNomorRow, findDay, insertNomor, listLatest, updateNomor, upsertRows } from '@/lib/nomorWa';
+import { isNomorProduct, isNomorStatus, NomorInput, parseNomorSheet } from '@/lib/nomorWaForm';
 import { DATE_RE } from '@/lib/promoForm';
 import { normalizePhone } from '@/lib/responForm';
 import { field, FormState } from '@/lib/userForm';
@@ -13,57 +13,62 @@ import { formatDate } from '@/utils/formatters';
 
 const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** Isi status yang sudah tersimpan untuk satu tanggal (dipakai popup update harian saat tanggal diganti). */
-export async function loadNomorDay(tanggal: string): Promise<NomorRecord[]> {
+/** Simpan satu baris tabel status nomor: tambah (id null) atau ubah. */
+export async function saveNomorRow(id: number | null, v: Record<string, string>): Promise<{ id?: number; error?: string; nomor?: string }> {
+  const me = await requireUser();
+  const tanggal = v.tanggal ?? '';
+  if (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31') return { error: 'Tanggal wajib diisi.' };
+  const nomor = normalizePhone(v.nomor ?? '');
+  if (nomor.length < 9 || nomor.length > 15) return { error: 'Nomor WA tidak valid (9-15 angka).' };
+  if (!isNomorStatus(v.status ?? '')) return { error: 'Pilih status.' };
+  if (!isNomorProduct(v.produk ?? '')) return { error: 'Pilih produk.' };
+  const input: NomorInput = {
+    tanggal,
+    nomor,
+    cs: clean(v.cs ?? '', 100).toUpperCase(),
+    status: v.status as NomorInput['status'],
+    metode: clean(v.metode ?? '', 50),
+    jenisData: clean(v.jenis ?? '', 100),
+    produk: v.produk as NomorInput['produk'],
+    jumlah: clean(v.jumlah ?? '', 100),
+    catatan: clean(v.catatan ?? '', 300),
+  };
+  const dup = { error: `Nomor ${nomor} sudah tercatat di tanggal ${formatDate(tanggal)}. Ubah baris tersebut.` };
+  if (id) {
+    const result = await updateNomor(id, input, me.username);
+    if (result === 'duplikat') return dup;
+    if (result === 'hilang') return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id, nomor };
+  }
+  const newId = await insertNomor(input, me.username);
+  if (newId === 'duplikat') return dup;
+  refresh();
+  return { id: newId, nomor };
+}
+
+export async function deleteNomorSheetRow(id: number): Promise<void> {
   await requireUser();
-  return DATE_RE.test(tanggal) ? findDay(tanggal) : [];
+  if (Number.isInteger(id) && id > 0) await deleteNomorRow(id);
+  refresh();
 }
 
 /**
- * Simpan status semua nomor untuk satu tanggal. Field per baris: nomor_i, cs_i, status_i, metode_i, jenis_i, produk_i,
- * jumlah_i, catatan_i, pakai_i (dicentang = dicatat). Nomor yang tidak dicentang dihapus dari tanggal itu.
+ * Salin status terakhir tiap nomor ke satu tanggal (nomor yang terakhir dicatat dalam 7 hari sebelumnya dan belum ada di tanggal itu),
+ * supaya update harian tinggal mengubah yang berbeda.
  */
-export async function saveNomorDay(_prev: FormState, fd: FormData): Promise<FormState> {
+export async function copyLatestToDay(tanggal: string): Promise<{ ok?: string; error?: string }> {
   const me = await requireUser();
-  const tanggal = field(fd, 'tanggal');
-  if (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31') return { error: 'Tanggal wajib diisi.' };
-  const count = Math.min(Number(field(fd, 'rows')) || 0, 200);
-  const rows: NomorInput[] = [];
-  for (let i = 0; i < count; i++) {
-    if (fd.get(`pakai_${i}`) !== '1') continue;
-    const raw = field(fd, `nomor_${i}`);
-    if (!raw) continue;
-    const nomor = normalizePhone(raw);
-    if (nomor.length < 9 || nomor.length > 15) return { error: `Nomor "${raw}" tidak valid (9-15 angka).` };
-    if (rows.some((r) => r.nomor === nomor)) return { error: `Nomor ${nomor} diisi dua kali.` };
-    const status = field(fd, `status_${i}`);
-    if (!isNomorStatus(status)) return { error: `Pilih status untuk nomor ${nomor}.` };
-    const produk = field(fd, `produk_${i}`);
-    if (!isNomorProduct(produk)) return { error: `Pilih produk untuk nomor ${nomor}.` };
-    rows.push({
-      tanggal,
-      nomor,
-      cs: clean(field(fd, `cs_${i}`), 100).toUpperCase(),
-      status,
-      metode: clean(field(fd, `metode_${i}`), 50),
-      jenisData: clean(field(fd, `jenis_${i}`), 100),
-      produk,
-      jumlah: clean(field(fd, `jumlah_${i}`), 100),
-      catatan: clean(field(fd, `catatan_${i}`), 300),
-    });
-  }
-  if (!rows.length) return { error: 'Centang minimal satu nomor yang dicatat.' };
-  await replaceDay(tanggal, rows, me.username);
+  if (!DATE_RE.test(tanggal)) return { error: 'Tanggal tidak valid.' };
+  const [latest, day] = await Promise.all([listLatest(), findDay(tanggal)]);
+  const have = new Set(day.map((r) => r.nomor));
+  const rows: NomorInput[] = latest
+    .filter((r) => !have.has(r.nomor) && r.tanggal < tanggal && Date.parse(tanggal) - Date.parse(r.tanggal) <= 7 * 86_400_000)
+    .map((r) => ({ tanggal, nomor: r.nomor, cs: r.cs, status: r.status, metode: r.metode, jenisData: r.jenisData, produk: r.produk, jumlah: '', catatan: '' }));
+  if (!rows.length) return { ok: `Tidak ada nomor yang perlu disalin ke ${formatDate(tanggal)} (semua sudah tercatat atau tidak aktif 7 hari terakhir).` };
+  await upsertRows(rows, me.username);
   refresh();
-  return { ok: `Status ${rows.length} nomor tanggal ${formatDate(tanggal)} tersimpan.` };
-}
-
-export async function deleteNomorAction(fd: FormData) {
-  await requireUser();
-  const id = Number(field(fd, 'id'));
-  if (!Number.isInteger(id) || id <= 0) return;
-  await deleteNomorRow(id);
-  refresh();
+  return { ok: `${rows.length} nomor disalin ke ${formatDate(tanggal)} dengan status terakhirnya. Ubah yang berbeda langsung di tabel.` };
 }
 
 export async function importNomorSheet(_prev: FormState, fd: FormData): Promise<FormState> {

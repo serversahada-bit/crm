@@ -1,12 +1,11 @@
 'use client';
 
-import { useActionState, useOptimistic, useState, useTransition } from 'react';
-import { ListChecks, Pencil, Settings2, Trash2, Users } from 'lucide-react';
-import { removeTaskAction, saveTaskAction, toggleTaskAction } from '@/app/(crm)/aktivitas/actions';
+import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react';
+import type { ClipboardEvent, FocusEvent, KeyboardEvent } from 'react';
+import { AlertCircle, Check, Loader2, Trash2, Users } from 'lucide-react';
+import { deleteTaskRow, saveTaskRow, toggleTaskAction } from '@/app/(crm)/aktivitas/actions';
 import type { DailyTask, Periode } from '@/lib/checklist';
-import type { FormState } from '@/lib/userForm';
-import { formatNumber } from '@/utils/formatters';
-import { FormMessage, SubmitButton } from './AuthForms';
+import { splitSheetLine } from '@/lib/promoForm';
 import { Modal } from './Modal';
 
 // Sama dengan PERIODES di lib/checklist.ts (file itu memakai database, jadi tidak diimpor ke komponen klien).
@@ -15,6 +14,7 @@ const PERIODES: { value: Periode; label: string; hint: string }[] = [
   { value: 'pekanan', label: 'Pekanan', hint: 'cukup sekali dalam seminggu (Senin-Minggu)' },
   { value: 'bulanan', label: 'Bulanan', hint: 'cukup sekali dalam sebulan' },
 ];
+const PERIODE_ORDER: Record<Periode, number> = { harian: 0, pekanan: 1, bulanan: 2 };
 
 export interface SheetTask {
   id: number;
@@ -30,19 +30,67 @@ export interface PersonSheet {
   tasks: SheetTask[];
 }
 
+type CheckMap = Record<string, { at: string; by: string } | null>; // kunci `${taskId}|${nama}`
+
 const jam = (at: string) => at.slice(11, 16).replace(':', '.');
 /** "2026-12-08 09:15:00" -> "8/12 09.15" (tugas pekanan / bulanan dicentang di hari lain). */
 const tanggalJam = (at: string) => `${Number(at.slice(8, 10))}/${Number(at.slice(5, 7))} ${jam(at)}`;
-const untukLabel = (t: DailyTask) => (t.untuk.length ? t.untuk.join(', ') : 'Semua orang');
+const pad = (n: number) => String(n).padStart(2, '0');
+const nowLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+};
+const untukLabel = (untuk: string[]) => (untuk.length ? untuk.join(', ') : 'Semua orang');
+const parsePeriode = (raw: string): Periode | null => {
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (/^(harian|daily|hari)/.test(s)) return 'harian';
+  if (/^(pekanan|mingguan|weekly|minggu|pekan)/.test(s)) return 'pekanan';
+  if (/^(bulanan|monthly|bulan)/.test(s)) return 'bulanan';
+  return null;
+};
+const parseUntuk = (raw: string): string[] =>
+  /^(semua|all|-)?$/i.test(raw.trim()) ? [] : [...new Set(raw.split(/[,;]+/).map((n) => n.trim().toUpperCase()).filter(Boolean))].sort();
+
+// ================= Baris tugas (bisa diedit admin seperti spreadsheet) =================
+
+type RowState = 'idle' | 'dirty' | 'saving' | 'error';
+
+interface TaskRow {
+  key: string;
+  id: number | null;
+  tugas: string;
+  periode: Periode;
+  untuk: string[];
+  state: RowState;
+  error: string;
+}
+
+let keySeq = 0;
+const newKey = () => `t${Date.now().toString(36)}${(keySeq++).toString(36)}`;
+const BLANK_ROWS = 2;
+
+const fromTask = (t: DailyTask): TaskRow => ({ key: `id${t.id}`, id: t.id, tugas: t.tugas, periode: t.periode, untuk: t.untuk, state: 'idle', error: '' });
+const blankRow = (): TaskRow => ({ key: newKey(), id: null, tugas: '', periode: 'harian', untuk: [], state: 'idle', error: '' });
+const isBlank = (r: TaskRow) => !r.id && !r.tugas.trim();
+const sameContent = (a: TaskRow, b: TaskRow) => a.tugas === b.tugas && a.periode === b.periode && a.untuk.join('|') === b.untuk.join('|');
+const sortTasks = (list: DailyTask[]) => [...list].sort((a, b) => PERIODE_ORDER[a.periode] - PERIODE_ORDER[b.periode]);
+const appliesTo = (r: TaskRow, nama: string) => r.untuk.length === 0 || r.untuk.includes(nama);
+
+function withBlanks(rows: TaskRow[], enabled: boolean): TaskRow[] {
+  if (!enabled) return rows;
+  let trailing = 0;
+  for (let i = rows.length - 1; i >= 0 && isBlank(rows[i]); i--) trailing++;
+  return trailing >= BLANK_ROWS ? rows : [...rows, ...Array.from({ length: BLANK_ROWS - trailing }, blankRow)];
+}
 
 /**
- * Lembar kerja: kiri daftar orang + progres, kanan tugas harian / pekanan / bulanan orang terpilih yang tinggal dicentang.
- * CS hanya bisa mencentang lembarnya sendiri; admin bisa semua dan mengatur tugas rutin.
+ * Lembar kerja seperti spreadsheet: baris = tugas rutin, kolom = orang, sel = centang (jam centang tercatat).
+ * CS hanya bisa mencentang kolomnya sendiri; admin bisa semua, dan langsung mengetik / mengubah / menghapus tugas di tabel.
  */
 export function ChecklistBoard({
   tanggal,
   sheets,
-  initial,
   isAdmin,
   myName,
   tasks,
@@ -52,7 +100,6 @@ export function ChecklistBoard({
 }: {
   tanggal: string;
   sheets: PersonSheet[];
-  initial: string;
   isAdmin: boolean;
   myName: string;
   tasks: DailyTask[];
@@ -60,10 +107,207 @@ export function ChecklistBoard({
   crmNames: string[];
   periodLabels: Record<Periode, string>;
 }) {
-  const [selected, setSelected] = useState(initial);
-  const [manageOpen, setManageOpen] = useState(false);
-  const sheet = sheets.find((s) => s.nama === selected) ?? sheets[0];
-  const canEdit = (nama: string) => isAdmin || nama === myName;
+  // ----- centang -----
+  const checks = useMemo(() => {
+    const map: CheckMap = {};
+    for (const s of sheets) for (const t of s.tasks) map[`${t.id}|${s.nama}`] = t.at ? { at: t.at, by: t.by } : null;
+    return map;
+  }, [sheets]);
+  const [, startTransition] = useTransition();
+  const [shown, setOptimistic] = useOptimistic(checks, (map: CheckMap, c: { k: string; at: string | null }) => ({
+    ...map,
+    [c.k]: c.at ? { at: c.at, by: '' } : null,
+  }));
+  const canCheck = (nama: string) => isAdmin || nama === myName;
+
+  const toggle = (taskId: number, nama: string) => {
+    const k = `${taskId}|${nama}`;
+    const done = !shown[k];
+    const fd = new FormData();
+    fd.set('tanggal', tanggal);
+    fd.set('tugas', String(taskId));
+    fd.set('nama', nama);
+    fd.set('done', done ? '1' : '0');
+    startTransition(async () => {
+      setOptimistic({ k, at: done ? nowLocal() : null });
+      await toggleTaskAction(fd);
+    });
+  };
+
+  // ----- baris tugas -----
+  const [rows, setRowsState] = useState<TaskRow[]>(() => withBlanks(sortTasks(tasks).map(fromTask), isAdmin));
+  const rowsRef = useRef(rows);
+  const setRows = (next: TaskRow[]) => {
+    rowsRef.current = withBlanks(next, isAdmin);
+    setRowsState(rowsRef.current);
+  };
+  const patch = (key: string, p: Partial<TaskRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  const inflight = useRef(new Set<string>());
+  const again = useRef(new Set<string>());
+  const deleted = useRef(new Set<number>());
+  const gridRef = useRef<HTMLTableSectionElement>(null);
+  const focusValue = useRef('');
+  const [pickFor, setPickFor] = useState<string | null>(null);
+  const [only, setOnly] = useState('all');
+
+  // Data terbaru dari server: baris yang sedang tidak diedit ikut diperbarui.
+  useEffect(() => {
+    const server = new Map(tasks.map((t) => [t.id, t]));
+    const local = new Set<number>();
+    const merged: TaskRow[] = [];
+    for (const row of rowsRef.current) {
+      if (row.id === null) {
+        merged.push(row);
+        continue;
+      }
+      local.add(row.id);
+      const t = server.get(row.id);
+      if (row.state !== 'idle') merged.push(row);
+      else if (t) merged.push({ ...fromTask(t), key: row.key });
+    }
+    const added = sortTasks(tasks.filter((t) => !local.has(t.id) && !deleted.current.has(t.id))).map(fromTask);
+    if (added.length) {
+      const firstBlank = merged.findIndex((r) => r.id === null && isBlank(r));
+      merged.splice(firstBlank === -1 ? merged.length : firstBlank, 0, ...added);
+    }
+    rowsRef.current = withBlanks(merged, isAdmin);
+    setRowsState(rowsRef.current);
+  }, [tasks, isAdmin]);
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (rowsRef.current.some((r) => r.state === 'dirty' || r.state === 'saving')) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  function edit(key: string, p: Partial<TaskRow>) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row) return;
+    const next: TaskRow = { ...row, ...p, state: 'dirty', error: '' };
+    if (isBlank(next)) next.state = 'idle';
+    patch(key, next);
+  }
+
+  async function save(key: string) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row || row.state !== 'dirty' || isBlank(row)) return;
+    if (inflight.current.has(key)) {
+      again.current.add(key);
+      return;
+    }
+    if (!row.tugas.trim()) {
+      patch(key, { state: 'error', error: 'Tugas tidak boleh kosong. Hapus barisnya kalau tidak dipakai.' });
+      return;
+    }
+    const sent = row;
+    inflight.current.add(key);
+    patch(key, { state: 'saving', error: '' });
+    let result: { id?: number; error?: string };
+    try {
+      result = await saveTaskRow({ id: row.id, tugas: row.tugas, periode: row.periode, untuk: row.untuk });
+    } catch {
+      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+    }
+    inflight.current.delete(key);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    const changed = !sameContent(now, sent);
+    if (result.error) patch(key, { state: changed ? 'dirty' : 'error', error: result.error });
+    else patch(key, { id: result.id ?? now.id, state: changed ? 'dirty' : 'idle', error: '' });
+    if (again.current.delete(key) || changed) void save(key);
+  }
+
+  async function remove(row: TaskRow) {
+    if (row.id && !confirm(`Hapus tugas "${row.tugas}"? Centang di hari-hari sebelumnya tetap tersimpan.`)) return;
+    setRows(rowsRef.current.filter((r) => r.key !== row.key));
+    if (row.id) {
+      deleted.current.add(row.id);
+      try {
+        await deleteTaskRow(row.id);
+      } catch {
+        alert('Gagal menghapus. Muat ulang halaman lalu coba lagi.');
+      }
+    }
+  }
+
+  const focusTugas = (rowIdx: number) => {
+    const el = gridRef.current?.querySelector<HTMLTextAreaElement>(`[data-row="${rowIdx}"]`);
+    el?.focus();
+    el?.select();
+  };
+
+  function onTugasFocus(e: FocusEvent<HTMLTextAreaElement>) {
+    focusValue.current = e.currentTarget.value;
+  }
+
+  function onTugasKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    const el = e.currentTarget;
+    const rowIdx = Number(el.dataset.row);
+    const row = rowsRef.current[rowIdx];
+    if (!row) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      void save(row.key);
+      focusTugas(rowIdx + 1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      focusTugas(rowIdx + 1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      focusTugas(rowIdx - 1);
+    } else if (e.key === 'Escape') {
+      edit(row.key, { tugas: focusValue.current });
+      el.blur();
+    }
+  }
+
+  /** Tempel daftar tugas dari Google Sheet / Excel: kolom Tugas [| Periode | Untuk], satu tugas per baris. */
+  function onTugasPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const text = e.clipboardData.getData('text/plain');
+    if (!text.includes('\n') && !text.includes('\t')) return;
+    e.preventDefault();
+    const start = Number(e.currentTarget.dataset.row);
+    let work = [...rowsRef.current];
+    const touched: string[] = [];
+    let i = 0;
+    for (const line of text.replace(/\r?\n$/, '').split(/\r?\n/)) {
+      const [tugas = '', periode = '', untuk = ''] = splitSheetLine(line).map((x) => x.trim());
+      if (!tugas || /^(tugas|task)$/i.test(tugas)) continue;
+      let current = work[start + i];
+      if (!current) {
+        current = blankRow();
+        work.push(current);
+      }
+      const next: TaskRow = {
+        ...current,
+        tugas: tugas.slice(0, 300),
+        periode: parsePeriode(periode) ?? current.periode,
+        untuk: untuk ? parseUntuk(untuk) : current.untuk,
+        state: 'dirty',
+        error: '',
+      };
+      work = work.map((r) => (r.key === next.key ? next : r));
+      touched.push(next.key);
+      i++;
+    }
+    setRows(work);
+    for (const k of touched) void save(k);
+  }
+
+  // ----- tampilan -----
+  const saved = rows.filter((r) => r.id !== null);
+  // Kolom sendiri paling kiri, sisanya urut nama.
+  const allPeople = names.filter((n) => saved.some((r) => appliesTo(r, n))).sort((a, b) => Number(b === myName) - Number(a === myName));
+  const people = only === 'all' ? allPeople : allPeople.filter((n) => n === only);
+  const stat = (nama: string) => {
+    const mine = saved.filter((r) => appliesTo(r, nama));
+    return { total: mine.length, done: mine.filter((r) => shown[`${r.id}|${nama}`]).length };
+  };
+  const unsaved = rows.filter((r) => r.state === 'dirty' || r.state === 'saving').length;
+  const errors = rows.filter((r) => r.error).length;
+  const picking = rows.find((r) => r.key === pickFor);
 
   return (
     <section className="card checklist-card">
@@ -71,226 +315,237 @@ export function ChecklistBoard({
         <div>
           <h3>Lembar Kerja · {periodLabels.harian}</h3>
           <p>
-            Tugas rutin tiap orang, tinggal dicentang kalau sudah dikerjakan. Tugas pekanan cukup sekali seminggu, tugas bulanan sekali
-            sebulan. Jam centang tercatat otomatis.
+            Centang tugas yang sudah dikerjakan di kolom nama masing-masing, jam centang tercatat otomatis. Tugas pekanan cukup sekali seminggu
+            ({periodLabels.pekanan}), bulanan sekali sebulan ({periodLabels.bulanan}).
+            {isAdmin && ' Admin bisa langsung mengetik, mengubah, dan menghapus tugas di tabel.'}
           </p>
         </div>
-        {isAdmin && (
-          <button type="button" className="btn-ghost" onClick={() => setManageOpen(true)}>
-            <Settings2 size={15} /> Atur tugas rutin
-          </button>
-        )}
-      </div>
-
-      {sheets.length === 0 || !sheet ? (
-        <div className="empty">
-          {isAdmin ? (
-            <>
-              Belum ada tugas rutin. Klik <strong>Atur tugas rutin</strong> untuk membuat daftar tugas tim.
-            </>
-          ) : (
-            'Belum ada tugas rutin untuk Anda. Minta SPV / admin mengisi daftar tugas.'
+        <div className="checklist-tools">
+          {isAdmin && (
+            <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
+              {errors ? (
+                <>
+                  <AlertCircle size={14} /> {errors} baris perlu dicek
+                </>
+              ) : unsaved ? (
+                <>
+                  <Loader2 size={14} className="spin" /> Menyimpan...
+                </>
+              ) : (
+                <>
+                  <Check size={14} /> Semua tersimpan
+                </>
+              )}
+            </span>
+          )}
+          {allPeople.length > 1 && (
+            <select className="dropdown-select" value={only} onChange={(e) => setOnly(e.currentTarget.value)} aria-label="Tampilkan kolom">
+              <option value="all">Semua orang ({allPeople.length})</option>
+              {allPeople.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                  {n === myName ? ' (Anda)' : ''}
+                </option>
+              ))}
+            </select>
           )}
         </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="empty">Belum ada tugas rutin untuk Anda. Minta SPV / admin mengisi daftar tugas.</div>
       ) : (
-        <div className="checklist-layout">
-          <ul className="checklist-people">
-            {sheets.map((s) => {
-              const done = s.tasks.filter((t) => t.at).length;
-              const pct = s.tasks.length ? done / s.tasks.length : 0;
-              return (
-                <li key={s.nama}>
-                  <button type="button" className={s.nama === sheet.nama ? 'active' : undefined} onClick={() => setSelected(s.nama)}>
-                    <span className="checklist-person">
-                      {s.nama}
-                      {s.nama === myName && <small> (Anda)</small>}
-                    </span>
-                    <span className="checklist-count">
-                      {done}/{s.tasks.length}
-                    </span>
-                    <span className={`cr-track${pct === 1 ? ' done' : ''}`}>
-                      <span style={{ width: `${pct * 100}%` }} />
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <PersonChecklist
-            key={`${sheet.nama}|${tanggal}`}
-            tanggal={tanggal}
-            sheet={sheet}
-            editable={canEdit(sheet.nama)}
-            periodLabels={periodLabels}
-          />
+        <div className="table-wrapper checklist-wrapper">
+          <table className="sheet-grid checklist-grid" style={{ minWidth: `${(isAdmin ? 600 : 420) + people.length * 96}px` }}>
+            <thead>
+              <tr>
+                <th className="col-no sticky-1">#</th>
+                <th className="col-tugas sticky-2">Tugas</th>
+                <th className="col-periode">Periode</th>
+                {isAdmin && <th className="col-untuk">Untuk</th>}
+                {people.map((n) => {
+                  const s = stat(n);
+                  return (
+                    <th key={n} className={`col-orang${n === myName ? ' is-me' : ''}`} title={n}>
+                      <span className="orang-nama">{n}</span>
+                      <span className={`orang-count${s.total && s.done === s.total ? ' done' : ''}`}>
+                        {s.done}/{s.total}
+                      </span>
+                    </th>
+                  );
+                })}
+                {isAdmin && <th className="col-aksi" aria-label="Aksi" />}
+              </tr>
+            </thead>
+            <tbody ref={gridRef}>
+              {rows.map((row, rowIdx) => {
+                const blank = isBlank(row);
+                return (
+                  <tr
+                    key={row.key}
+                    className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : '', `periode-${row.periode}`].filter(Boolean).join(' ')}
+                  >
+                    <td className="col-no sticky-1">
+                      {row.state === 'saving' ? (
+                        <Loader2 size={13} className="spin" aria-label="Menyimpan" />
+                      ) : row.error ? (
+                        <span title={row.error} className="sheet-err">
+                          <AlertCircle size={14} aria-label={row.error} />
+                        </span>
+                      ) : row.state === 'dirty' ? (
+                        <span className="sheet-dot" title="Belum tersimpan" />
+                      ) : (
+                        <span>{blank ? '' : rowIdx + 1}</span>
+                      )}
+                    </td>
+                    <td className="col-tugas sticky-2">
+                      {isAdmin ? (
+                        <textarea
+                          className="sheet-cell"
+                          rows={1}
+                          maxLength={300}
+                          data-row={rowIdx}
+                          aria-label={`Tugas baris ${rowIdx + 1}`}
+                          value={row.tugas}
+                          placeholder={blank ? '+ Ketik tugas baru...' : undefined}
+                          spellCheck={false}
+                          onFocus={onTugasFocus}
+                          onKeyDown={onTugasKeyDown}
+                          onPaste={onTugasPaste}
+                          onChange={(e) => edit(row.key, { tugas: e.currentTarget.value })}
+                          onBlur={() => void save(row.key)}
+                        />
+                      ) : (
+                        <div className="sheet-text">
+                          {row.tugas}
+                          {row.untuk.length > 0 && <span className="pill tone-info">khusus</span>}
+                        </div>
+                      )}
+                    </td>
+                    <td className="col-periode">
+                      {isAdmin ? (
+                        <select
+                          className={`sheet-cell sheet-periode periode-${row.periode}`}
+                          aria-label={`Periode baris ${rowIdx + 1}`}
+                          value={row.periode}
+                          onChange={(e) => {
+                            edit(row.key, { periode: e.currentTarget.value as Periode });
+                            void save(row.key);
+                          }}
+                        >
+                          {PERIODES.map((p) => (
+                            <option key={p.value} value={p.value}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className={`sheet-text sheet-periode periode-${row.periode}`}>{PERIODES.find((p) => p.value === row.periode)?.label}</div>
+                      )}
+                    </td>
+                    {isAdmin && (
+                      <td className="col-untuk">
+                        <button
+                          type="button"
+                          className={`sheet-cell sheet-untuk${row.untuk.length ? ' khusus' : ''}`}
+                          title={untukLabel(row.untuk)}
+                          onClick={() => setPickFor(row.key)}
+                        >
+                          <Users size={12} /> {untukLabel(row.untuk)}
+                        </button>
+                      </td>
+                    )}
+                    {people.map((n) => {
+                      if (!row.id || !appliesTo(row, n)) return <td key={n} className={`col-orang ck-na${n === myName ? ' is-me' : ''}`} />;
+                      const c = shown[`${row.id}|${n}`];
+                      const editable = canCheck(n);
+                      return (
+                        <td key={n} className={`col-orang${c ? ' ck-done' : ''}${n === myName ? ' is-me' : ''}`}>
+                          <label className="ck-cell" title={c ? `Dicentang ${c.at.slice(0, 16)}${c.by ? ` oleh ${c.by}` : ''}` : editable ? 'Klik untuk mencentang' : `Hanya ${n} atau admin`}>
+                            <input type="checkbox" checked={!!c} disabled={!editable} onChange={() => toggle(row.id!, n)} aria-label={`${row.tugas} - ${n}`} />
+                            {c && <span className="ck-time">{row.periode === 'harian' ? jam(c.at) : tanggalJam(c.at)}</span>}
+                          </label>
+                        </td>
+                      );
+                    })}
+                    {isAdmin && (
+                      <td className="col-aksi">
+                        {!blank && (
+                          <button type="button" className="icon-link danger" title="Hapus tugas" aria-label={`Hapus tugas baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void remove(row)}>
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
+      {errors > 0 && (
+        <div className="sheet-errors">
+          {rows
+            .map((r, i) => ({ r, i }))
+            .filter(({ r }) => r.error)
+            .map(({ r, i }) => (
+              <div key={r.key} className="form-msg error">
+                Baris {i + 1}: {r.error}
+              </div>
+            ))}
+        </div>
+      )}
+      <p className="sheet-help muted-small">
+        Sel abu-abu = bukan tugas orang itu. CS hanya bisa mencentang kolomnya sendiri.
+        {isAdmin && (
+          <>
+            {' '}
+            Tugas baru: ketik di baris kosong paling bawah, tersimpan otomatis. Klik sel <strong>Untuk</strong> untuk memilih orangnya. Bisa juga copy
+            daftar tugas dari Google Sheet / Excel (kolom Tugas, Periode, Untuk) lalu tempel di sel Tugas. <kbd>Enter</kbd> / <kbd>↓</kbd> pindah ke
+            bawah, <kbd>Esc</kbd> batalkan isian.
+          </>
+        )}
+      </p>
 
       {isAdmin && (
-        <Modal open={manageOpen} onClose={() => setManageOpen(false)} title="Atur Tugas Rutin">
-          <TaskManager tasks={tasks} names={names} crmNames={crmNames} />
+        <Modal open={!!picking} onClose={() => setPickFor(null)} title="Tugas ini untuk siapa?">
+          {picking && (
+            <UntukPicker
+              key={picking.key}
+              initial={picking.untuk}
+              names={names}
+              crmNames={crmNames}
+              onApply={(untuk) => {
+                const key = picking.key;
+                setPickFor(null);
+                edit(key, { untuk });
+                void save(key);
+              }}
+            />
+          )}
         </Modal>
       )}
     </section>
   );
 }
 
-function PersonChecklist({
-  tanggal,
-  sheet,
-  editable,
-  periodLabels,
-}: {
-  tanggal: string;
-  sheet: PersonSheet;
-  editable: boolean;
-  periodLabels: Record<Periode, string>;
-}) {
-  const [, startTransition] = useTransition();
-  // Centang langsung terlihat; server menyimpan di belakang lalu halaman diperbarui.
-  const [tasks, setOptimistic] = useOptimistic(sheet.tasks, (list: SheetTask[], change: { id: number; done: boolean }) =>
-    list.map((t) => (t.id === change.id ? { ...t, at: change.done ? new Date().toISOString().replace('T', ' ') : null } : t)),
-  );
-  const done = tasks.filter((t) => t.at).length;
-
-  const toggle = (t: SheetTask) => {
-    const fd = new FormData();
-    fd.set('tanggal', tanggal);
-    fd.set('tugas', String(t.id));
-    fd.set('nama', sheet.nama);
-    fd.set('done', t.at ? '0' : '1');
-    startTransition(async () => {
-      setOptimistic({ id: t.id, done: !t.at });
-      await toggleTaskAction(fd);
-    });
-  };
-
-  return (
-    <div className="checklist-sheet">
-      <div className="checklist-sheet-head">
-        <strong>{sheet.nama}</strong>
-        <span className={`pill tone-${done === tasks.length ? 'success' : done ? 'warning' : ''}`}>
-          {done === tasks.length ? 'Semua selesai' : `${formatNumber(done)} dari ${formatNumber(tasks.length)} selesai`}
-        </span>
-      </div>
-      {!editable && <p className="muted-small">Hanya {sheet.nama} atau admin yang bisa mencentang lembar ini.</p>}
-      {PERIODES.map((p) => {
-        const group = tasks.filter((t) => t.periode === p.value);
-        if (!group.length) return null;
-        return (
-          <div key={p.value} className="checklist-group">
-            <h4>
-              {p.label} <span>· {periodLabels[p.value]}</span>
-              <span className="checklist-count">
-                {group.filter((t) => t.at).length}/{group.length}
-              </span>
-            </h4>
-            <ul className="checklist-items">
-              {group.map((t) => (
-                <li key={t.id} className={t.at ? 'done' : undefined}>
-                  <label>
-                    <input type="checkbox" checked={!!t.at} disabled={!editable} onChange={() => toggle(t)} />
-                    <span className="checklist-text">
-                      {t.tugas}
-                      {t.khusus && <span className="pill tone-info">khusus</span>}
-                    </span>
-                    {t.at && (
-                      <span className="checklist-time">
-                        ✓ {p.value === 'harian' ? jam(t.at) : tanggalJam(t.at)}
-                        {t.by && ` · ${t.by}`}
-                      </span>
-                    )}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function TaskManager({ tasks, names, crmNames }: { tasks: DailyTask[]; names: string[]; crmNames: string[] }) {
-  const [editing, setEditing] = useState<DailyTask | null>(null);
-  const [state, action] = useActionState(async (prev: FormState, fd: FormData) => {
-    const res = await saveTaskAction(prev, fd);
-    if (res?.ok) setEditing(null);
-    return res;
-  }, undefined);
-
-  return (
-    <div className="task-manager">
-      <TaskForm
-        key={`${editing?.id ?? 'baru'}|${state?.ok ?? ''}`}
-        task={editing}
-        names={names}
-        crmNames={crmNames}
-        action={action}
-        onCancel={() => setEditing(null)}
-      />
-      <FormMessage state={state} />
-
-      {tasks.length === 0 ? (
-        <p className="muted-small">Belum ada tugas rutin.</p>
-      ) : (
-        PERIODES.map((p) => {
-          const group = tasks.filter((t) => t.periode === p.value);
-          if (!group.length) return null;
-          return (
-            <div key={p.value} className="task-group">
-              <h4>
-                <ListChecks size={14} /> {p.label} <span className="muted-small">· {p.hint}</span>
-              </h4>
-              <ul>
-                {group.map((t) => (
-                  <li key={t.id} className={editing?.id === t.id ? 'editing' : undefined}>
-                    <span>
-                      {t.tugas}
-                      <span className="task-who">
-                        <Users size={12} /> {untukLabel(t)}
-                      </span>
-                    </span>
-                    <span className="task-actions">
-                      <button type="button" className="icon-link" title="Ubah tugas" aria-label={`Ubah tugas ${t.tugas}`} onClick={() => setEditing(t)}>
-                        <Pencil size={14} />
-                      </button>
-                      <form action={removeTaskAction}>
-                        <input type="hidden" name="id" value={t.id} />
-                        <button type="submit" className="icon-link" title="Hapus tugas" aria-label={`Hapus tugas ${t.tugas}`}>
-                          <Trash2 size={14} />
-                        </button>
-                      </form>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })
-      )}
-      <p className="muted-small">Tugas yang dihapus tidak muncul lagi di lembar kerja. Catatan centangnya tetap tersimpan di database.</p>
-    </div>
-  );
-}
-
-/** Form tambah / ubah tugas: untuk semua orang atau beberapa orang yang dicentang, periode harian / pekanan / bulanan. */
-function TaskForm({
-  task,
+/** Pilih "semua orang" atau beberapa orang tertentu untuk satu tugas. */
+function UntukPicker({
+  initial,
   names,
   crmNames,
-  action,
-  onCancel,
+  onApply,
 }: {
-  task: DailyTask | null;
+  initial: string[];
   names: string[];
   crmNames: string[];
-  action: (fd: FormData) => void;
-  onCancel: () => void;
+  onApply: (untuk: string[]) => void;
 }) {
-  const [mode, setMode] = useState<'semua' | 'pilih'>(task?.untuk.length ? 'pilih' : 'semua');
-  const [picked, setPicked] = useState<Set<string>>(new Set(task?.untuk ?? []));
-  const options = [...new Set([...names, ...(task?.untuk ?? [])])].sort();
+  const [mode, setMode] = useState<'semua' | 'pilih'>(initial.length ? 'pilih' : 'semua');
+  const [picked, setPicked] = useState<Set<string>>(new Set(initial));
+  const [lain, setLain] = useState('');
+  const options = [...new Set([...names, ...initial])].sort();
   const toggle = (n: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -298,38 +553,11 @@ function TaskForm({
       else next.add(n);
       return next;
     });
+  const result = mode === 'semua' ? [] : [...new Set([...picked, ...parseUntuk(lain)])].sort();
 
   return (
-    <form action={action} className="auth-form task-form">
-      {task && <input type="hidden" name="id" value={task.id} />}
-      <input type="hidden" name="mode" value={mode} />
-      {task && (
-        <div className="task-form-title">
-          <strong>Ubah tugas</strong>
-          <button type="button" className="link" onClick={onCancel}>
-            Batal, tambah tugas baru
-          </button>
-        </div>
-      )}
-      <div className="form-row">
-        <label className="field">
-          <span>Tugas</span>
-          <input className="input-text" name="tugas" defaultValue={task?.tugas ?? ''} placeholder="mis. Blast RO 1 sesuai jadwal" required maxLength={300} />
-        </label>
-        <label className="field">
-          <span>Periode</span>
-          <select className="input-text" name="periode" defaultValue={task?.periode ?? 'harian'}>
-            {PERIODES.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label} ({p.hint})
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
+    <div className="auth-form task-form">
       <fieldset className="task-untuk">
-        <legend>Untuk</legend>
         <div className="radio-row">
           <label>
             <input type="radio" checked={mode === 'semua'} onChange={() => setMode('semua')} /> Semua orang
@@ -343,7 +571,7 @@ function TaskForm({
             <div className="task-names">
               {options.map((n) => (
                 <label key={n} className={picked.has(n) ? 'on' : undefined}>
-                  <input type="checkbox" name="untuk" value={n} checked={picked.has(n)} onChange={() => toggle(n)} /> {n}
+                  <input type="checkbox" checked={picked.has(n)} onChange={() => toggle(n)} /> {n}
                 </label>
               ))}
             </div>
@@ -361,13 +589,16 @@ function TaskForm({
             </div>
             <label className="field">
               <span>Nama lain yang belum ada di daftar</span>
-              <input className="input-text" name="untuk_lain" placeholder="mis. MIDA, RINA (pisahkan dengan koma)" />
+              <input className="input-text" value={lain} onChange={(e) => setLain(e.currentTarget.value)} placeholder="mis. MIDA, RINA (pisahkan dengan koma)" />
             </label>
           </>
         )}
       </fieldset>
-
-      <SubmitButton pending="Menyimpan...">{task ? 'Simpan perubahan' : 'Tambah tugas'}</SubmitButton>
-    </form>
+      <div className="modal-actions">
+        <button type="button" className="btn-primary-gradient" disabled={mode === 'pilih' && result.length === 0} onClick={() => onApply(result)}>
+          Simpan
+        </button>
+      </div>
+    </div>
   );
 }

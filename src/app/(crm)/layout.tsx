@@ -5,6 +5,7 @@ import sahadaMark from "@/assets/brand/sahada-mark.png";
 import { ActiveNavLinks, NavLinks } from "@/components/NavLinks";
 import { MobileNavToggle, NavBackdrop, ThemeToggle } from "@/components/ShellControls";
 import { DataFreshness } from "@/components/DataFreshness";
+import { ExportTables } from "@/components/ExportTables";
 import { AdminNav, UserMenu } from "@/components/UserMenu";
 import { reloadData } from "./actions";
 
@@ -55,6 +56,7 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
             <MobileNavToggle />
           </div>
           <div className="navbar-right">
+            <ExportTables />
             <form action={reloadData}>
               <button className="btn-ghost" type="submit" title="Muat ulang data dari database">
                 <RefreshCw size={15} />

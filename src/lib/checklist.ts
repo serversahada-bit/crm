@@ -102,9 +102,16 @@ export async function findTask(id: number): Promise<DailyTask | null> {
   return rows[0] ? toTask(rows[0]) : null;
 }
 
-export async function addTask(untuk: string[], tugas: string, periode: Periode, by: string): Promise<void> {
+/** Tambah tugas rutin, mengembalikan id-nya. */
+export async function addTask(untuk: string[], tugas: string, periode: Periode, by: string): Promise<number> {
   await ensureTables();
-  await pool.query(`INSERT INTO ${TASK_TABLE} (nama, tugas, periode, dibuat_oleh) VALUES (?, ?, ?, ?)`, [encodeUntuk(untuk), tugas, periode, by]);
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${TASK_TABLE} (nama, tugas, periode, dibuat_oleh) VALUES (?, ?, ?, ?)`, [
+    encodeUntuk(untuk),
+    tugas,
+    periode,
+    by,
+  ]);
+  return res.insertId;
 }
 
 /** Ubah tugas. Centang yang sudah ada tetap tersimpan. false = tugas sudah dihapus. */

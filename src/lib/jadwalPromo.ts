@@ -75,6 +75,12 @@ export async function listMonths(from: string, to: string): Promise<JadwalPromoR
     }));
 }
 
+/** Promo yang mulai blast di rentang tanggal from..to; promo all day ikut bila bulannya tersentuh rentang. */
+export async function listRangeDates(from: string, to: string): Promise<JadwalPromoRecord[]> {
+  const rows = await listMonths(from.slice(0, 7), to.slice(0, 7));
+  return rows.filter((r) => !r.tanggal || (r.tanggal >= from && r.tanggal <= to));
+}
+
 export function listMonth(month: string): Promise<JadwalPromoRecord[]> {
   return listMonths(month, month);
 }
@@ -105,6 +111,13 @@ export async function createPromos(rows: JadwalPromoInput[], by: string): Promis
   if (!rows.length) return;
   await ensureTable();
   await pool.query(`INSERT INTO ${JP_TABLE} (${COLS}) VALUES ?`, [rows.map((r) => values(r, by))]);
+}
+
+/** Tambah satu promo (dari tabel isian), mengembalikan id-nya. */
+export async function createPromo(input: JadwalPromoInput, by: string): Promise<number> {
+  await ensureTable();
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${JP_TABLE} (${COLS}) VALUES (?)`, [values(input, by)]);
+  return res.insertId;
 }
 
 /** false bila data sudah dihapus orang lain. */

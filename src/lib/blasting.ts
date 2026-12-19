@@ -120,9 +120,10 @@ function setterArgs(input: BlastInput, by: string): unknown[] {
   ];
 }
 
-export async function createBlast(input: BlastInput, by: string): Promise<void> {
+export async function createBlast(input: BlastInput, by: string): Promise<number> {
   await ensureTable();
-  await pool.query(`INSERT INTO ${BLAST_TABLE} SET ${SETTERS}`, setterArgs(input, by));
+  const [res] = await pool.query<ResultSetHeader>(`INSERT INTO ${BLAST_TABLE} SET ${SETTERS}`, setterArgs(input, by));
+  return res.insertId;
 }
 
 /** false bila data sudah dihapus orang lain. */

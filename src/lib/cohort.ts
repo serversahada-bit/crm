@@ -135,19 +135,25 @@ export function computeLifetime(cs: Customer[]): LifetimeStats {
   };
 }
 
-/** Tabel cohort + statistik lama bertahan untuk filter tahun & sumber (di-cache sampai data dimuat ulang). */
-export function cohortSummary(ds: Dataset, view: CustomerView, tahun: string, sumber: string) {
-  return memo(view, `cohort|${tahun}|${sumber}`, () => {
-    const include = (c: Customer) => (!tahun || c.firstDate.startsWith(tahun)) && (!sumber || c.source === sumber);
+/** Customer baru di rentang `range` (order pertama), atau semua customer bila null. */
+const firstIn = (range: { dari: string; sampai: string } | null) => (c: Customer) => !range || (c.firstDate >= range.dari && c.firstDate <= range.sampai);
+const rangeKey = (range: { dari: string; sampai: string } | null) => (range ? `${range.dari}_${range.sampai}` : '');
+
+/** Tabel cohort + statistik lama bertahan untuk rentang customer baru & sumber (di-cache sampai data dimuat ulang). */
+export function cohortSummary(ds: Dataset, view: CustomerView, range: { dari: string; sampai: string } | null, sumber: string) {
+  return memo(view, `cohort|${rangeKey(range)}|${sumber}`, () => {
+    const inRange = firstIn(range);
+    const include = (c: Customer) => inRange(c) && (!sumber || c.source === sumber);
     return { cohort: computeCohort(ds, view, include), life: computeLifetime(view.customers.filter(include)) };
   });
 }
 
-/** Retensi customer baru per sumber (CSO / CRM) untuk satu tahun cohort atau semua. */
-export function sourceComparison(ds: Dataset, view: CustomerView, tahun: string) {
-  return memo(view, `cohort-sumber|${tahun}`, () =>
+/** Retensi customer baru per sumber (CSO / CRM) untuk satu rentang cohort atau semua. */
+export function sourceComparison(ds: Dataset, view: CustomerView, range: { dari: string; sampai: string } | null) {
+  return memo(view, `cohort-sumber|${rangeKey(range)}`, () =>
     CUSTOMER_SOURCES.map((s) => {
-      const include = (c: Customer) => (!tahun || c.firstDate.startsWith(tahun)) && c.source === s.value;
+      const inRange = firstIn(range);
+      const include = (c: Customer) => inRange(c) && c.source === s.value;
       return { ...s, cohort: computeCohort(ds, view, include), life: computeLifetime(view.customers.filter(include)) };
     }),
   );

@@ -2,20 +2,16 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { createRespon, deleteRespon, ResponInput, setDitagih, updateRespon, getAksi } from '@/lib/respon';
+import { createRespon, deleteRespon, ResponInput, updateRespon, getAksi } from '@/lib/respon';
 import { isChatCategory, isResponProduct, normalizePhone } from '@/lib/responForm';
 import { DATE_RE } from '@/lib/promoForm';
-import { field, FormState } from '@/lib/userForm';
-import { formatDate } from '@/utils/formatters';
+import { field } from '@/lib/userForm';
+import { toFormData } from '@/lib/sheetCells';
+import { isAdminRole } from '@/lib/roles';
 
 // Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
 
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
-
-function readId(fd: FormData): number {
-  const id = Number(field(fd, 'id'));
-  return Number.isInteger(id) && id > 0 ? id : 0;
-}
 
 function readInput(fd: FormData): ResponInput | string {
   const tanggal = field(fd, 'tanggal');
@@ -47,32 +43,25 @@ function readInput(fd: FormData): ResponInput | string {
   };
 }
 
-/** Tambah (tanpa id) atau ubah (dengan id) satu respon customer. */
-export async function saveRespon(_prev: FormState, fd: FormData): Promise<FormState> {
+/** Simpan satu baris tabel monitoring respon: tambah (id null) atau ubah. Isian memakai nama field form lama. */
+export async function saveResponRow(id: number | null, values: Record<string, string>): Promise<{ id?: number; error?: string; nomor?: string }> {
   const me = await requireUser();
-  const input = readInput(fd);
+  const input = readInput(toFormData(values));
   if (typeof input === 'string') return { error: input };
-  const id = readId(fd);
   // Rekomendasi aksi diisi koor / SPV (admin); isian CS untuk kolom ini diabaikan dan nilai lama dipertahankan.
-  if (me.role !== 'admin') input.aksi = id ? await getAksi(id) : '';
-  if (id && !(await updateRespon(id, input, me.username))) return { error: 'Data ini sudah dihapus. Tutup popup lalu tambah ulang.' };
-  if (!id) await createRespon(input, me.username);
+  if (!isAdminRole(me.role)) input.aksi = id ? await getAksi(id) : '';
+  if (id) {
+    if (!(await updateRespon(id, input, me.username))) return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
+    refresh();
+    return { id, nomor: input.nomor };
+  }
+  const newId = await createRespon(input, me.username);
   refresh();
-  return { ok: `Respon ${input.nama} (${input.cs}, ${formatDate(input.tanggal)}) tersimpan.` };
+  return { id: newId, nomor: input.nomor };
 }
 
-export async function toggleDitagihAction(fd: FormData) {
-  const me = await requireUser();
-  const id = readId(fd);
-  if (!id) return;
-  await setDitagih(id, fd.get('ditagih') === '1', me.username);
-  refresh();
-}
-
-export async function deleteResponAction(fd: FormData) {
+export async function deleteResponRow(id: number): Promise<void> {
   await requireUser();
-  const id = readId(fd);
-  if (!id) return;
-  await deleteRespon(id);
+  if (Number.isInteger(id) && id > 0) await deleteRespon(id);
   refresh();
 }

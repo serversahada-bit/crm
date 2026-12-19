@@ -24,12 +24,19 @@ function CsNameField({ csNames, defaultValue }: { csNames: string[]; defaultValu
 }
 
 function RoleField({ defaultValue = 'cs' }: { defaultValue?: Role }) {
+  if (defaultValue === 'superadmin')
+    return (
+      <label className="field">
+        <span>Peran</span>
+        <input className="input-text" value="Super Admin (tetap)" disabled />
+      </label>
+    );
   return (
     <label className="field">
       <span>Peran</span>
       <select className="dropdown-select" name="role" defaultValue={defaultValue}>
         <option value="cs">CS</option>
-        <option value="admin">Admin (bisa kelola pengguna)</option>
+        <option value="admin">Admin / SPV (bisa kelola pengguna)</option>
       </select>
     </label>
   );

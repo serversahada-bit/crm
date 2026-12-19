@@ -1,12 +1,14 @@
 import { Suspense } from 'react';
+import { rangeQuery, readRange, thisMonth } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download, Percent, Send, Target, Wallet } from 'lucide-react';
 import { getDataset } from '@/lib/dataset';
-import { blastReport, monthParam, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
+import { blastReport, todayWib, REPORT_PRODUCTS, reportProductLabel } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
-import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { formatCompactRupiah, formatDate, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
@@ -31,17 +33,16 @@ const dash = (n: number, fmt = formatNumber) => (n ? fmt(n) : <span className="m
 async function Performa({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await connection(); // dihitung per request: memakai tanggal hari ini
   const sp = await searchParams;
-  const month = monthParam(param(sp, 'bulan'));
+  const range = readRange(sp, thisMonth(todayWib()));
   const produk = REPORT_PRODUCTS.some((p) => p.code === param(sp, 'produk')) ? param(sp, 'produk') : '';
-  const r = await blastReport(await getDataset(), month, produk);
+  const r = await blastReport(await getDataset(), range, produk);
 
   return (
     <>
+      <RangeFilter path="/performa-blast" sp={sp} range={range} today={todayWib()} />
       <Form action="" className="filter-bar">
-        <label className="field">
-          <span>Bulan</span>
-          <AutoSubmitInput type="month" name="bulan" defaultValue={month} />
-        </label>
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <label className="field">
           <span>Produk</span>
           <AutoSubmitSelect name="produk" defaultValue={produk}>
@@ -53,7 +54,7 @@ async function Performa({ searchParams }: { searchParams: Promise<SearchParams> 
             ))}
           </AutoSubmitSelect>
         </label>
-        <a className="btn-ghost filter-action" href={`/api/export/performa-blast?bulan=${month}${produk ? `&produk=${produk}` : ''}`}>
+        <a className="btn-ghost filter-action" href={`/api/export/performa-blast?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
           <Download size={15} /> Export Excel
         </a>
       </Form>
@@ -61,7 +62,7 @@ async function Performa({ searchParams }: { searchParams: Promise<SearchParams> 
       {r.data === 0 && (
         <div className="note">
           <span>
-            Belum ada data ter-blast bulan ini, jadi CR belum bisa dihitung. Data ter-blast diambil dari menu{' '}
+            Belum ada data ter-blast di rentang ini, jadi CR belum bisa dihitung. Data ter-blast diambil dari menu{' '}
             <Link className="link" href="/blasting">
               Jadwal Blasting
             </Link>{' '}

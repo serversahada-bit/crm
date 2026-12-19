@@ -1,4 +1,6 @@
 import { Suspense } from 'react';
+import { rangeQuery, readRange, thisMonth } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import { Download, MapPin, Package, Users, Wallet } from 'lucide-react';
@@ -7,7 +9,7 @@ import { getDataset } from '@/lib/dataset';
 import { REPORT_PRODUCTS, todayWib } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
 import { CR_DATA_MONTHS, CrPool, progresReport } from '@/lib/progresOtomatis';
-import { AutoSubmitInput, AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
@@ -60,8 +62,9 @@ const DOW = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await connection(); // dihitung per request: memakai tanggal hari ini
   const sp = await searchParams;
-  const r = await progresReport(await getDataset(), param(sp, 'bulan'), param(sp, 'tim'), param(sp, 'produk'));
   const today = todayWib();
+  const range = readRange(sp, thisMonth(today));
+  const r = await progresReport(await getDataset(), range, param(sp, 'tim'), param(sp, 'produk'));
   const total = r.rows.reduce(
     (t, x) => ({ closing: t.closing + x.total.closing, qty: t.qty + x.total.qty, omset: t.omset + x.total.omset }),
     { closing: 0, qty: 0, omset: 0 },
@@ -69,15 +72,14 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
   const max = Math.max(1, ...r.rows.flatMap((x) => [...x.byKey.values()].map((c) => c.closing)));
   const tims = (['CRM', 'CSO'] as Tim[]).filter((tim) => r.rows.some((x) => x.tim === tim));
   const timTotal = new Map(tims.map((tim) => [tim, sumRows(r.rows.filter((x) => x.tim === tim))]));
-  const query = `bulan=${r.month}${r.tim ? `&tim=${r.tim}` : ''}${r.produk ? `&produk=${r.produk}` : ''}`;
+  const query = `${rangeQuery(range)}${r.tim ? `&tim=${r.tim}` : ''}${r.produk ? `&produk=${r.produk}` : ''}`;
 
   return (
     <>
+      <RangeFilter path="/progres" sp={sp} range={range} today={todayWib()} />
       <Form action="" className="filter-bar">
-        <label className="field">
-          <span>Bulan</span>
-          <AutoSubmitInput type="month" name="bulan" defaultValue={r.month} />
-        </label>
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <label className="field">
           <span>Tim</span>
           <AutoSubmitSelect name="tim" defaultValue={r.tim}>
@@ -112,7 +114,7 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
           tone="emerald"
         />
         <Kpi label="Omset" value={formatCompactRupiah(total.omset)} icon={Wallet} tone="purple" />
-        <Kpi label="CS Aktif" value={formatNumber(r.rows.length)} hint="CS yang punya order bulan ini" icon={Users} tone="amber" />
+        <Kpi label="CS Aktif" value={formatNumber(r.rows.length)} hint="CS yang punya order di rentang ini" icon={Users} tone="amber" />
       </div>
 
       <Card

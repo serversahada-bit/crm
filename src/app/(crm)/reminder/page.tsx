@@ -5,6 +5,9 @@ import { MessageCircle } from 'lucide-react';
 import { DEFAULT_RO_INTERVAL_DAYS, RO_REMINDER_LEAD_DAYS, STATUS_RULES } from '@/lib/config';
 import { crmOptions, csOptions } from '@/lib/customerQuery';
 import { getView, memo } from '@/lib/dataset';
+import { todayWib } from '@/lib/laporanOtomatis';
+import { addDays, inRange, readRange } from '@/lib/range';
+import { RangeFilter } from '@/components/RangeFilter';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { listTeam } from '@/lib/pembagian';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
@@ -42,6 +45,9 @@ async function Reminder({ searchParams }: { searchParams: Promise<SearchParams> 
   const crm = param(sp, 'crm');
   const win = param(sp, 'jendela');
   const { ds, view } = await getView(produk);
+  // Rentang tanggal jatuh tempo RO; default mencakup semua yang jatuh tempo (sampai beberapa hari ke depan).
+  const today = todayWib();
+  const range = readRange(sp, { dari: addDays(today, -STATUS_RULES.pasifMaxDays), sampai: addDays(today, RO_REMINDER_LEAD_DAYS) });
   const team = (await listTeam()).map((m) => m.nama);
 
   const allDue = memo(view, 'reminder', () =>
@@ -49,13 +55,14 @@ async function Reminder({ searchParams }: { searchParams: Promise<SearchParams> 
       .filter((c) => c.recency <= STATUS_RULES.pasifMaxDays)
       .map((c) => {
         const interval = c.avgInterval && c.avgInterval > 0 ? c.avgInterval : DEFAULT_RO_INTERVAL_DAYS;
-        return { c, interval, overdue: c.recency - interval };
+        return { c, interval, overdue: c.recency - interval, dueDate: addDays(c.lastDate, Math.round(interval)) };
       })
       .filter(({ overdue }) => overdue >= -RO_REMINDER_LEAD_DAYS)
       .sort((a, b) => a.overdue - b.overdue),
   );
-  const due = allDue.filter(({ c, overdue }) => {
+  const due = allDue.filter(({ c, overdue, dueDate }) => {
     if ((cs && c.lastCs !== cs) || (crm && c.crm !== crm)) return false;
+    if (!inRange(dueDate, range)) return false;
     if (win === 'segera') return overdue <= 0;
     if (win === 'lewat') return overdue > 0 && overdue <= 30;
     if (win === 'lama') return overdue > 30;
@@ -67,8 +74,12 @@ async function Reminder({ searchParams }: { searchParams: Promise<SearchParams> 
   const rows = due.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
+    <>
+    <RangeFilter path="/reminder" sp={sp} range={range} today={today} note="tanggal jatuh tempo RO" />
     <div className="table-card">
       <Form action="" className="filter-bar boxed">
+        <input type="hidden" name="dari" value={range.dari} />
+        <input type="hidden" name="sampai" value={range.sampai} />
         <ProductSelect value={produk} />
         <label className="field">
           <span>Waktu</span>
@@ -185,5 +196,6 @@ async function Reminder({ searchParams }: { searchParams: Promise<SearchParams> 
       )}
       <Pagination page={page} totalPages={totalPages} href={(p) => withParams('/reminder', sp, { page: p })} />
     </div>
+    </>
   );
 }
