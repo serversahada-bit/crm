@@ -1,9 +1,10 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
 import Form from 'next/form';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { Repeat, ShieldAlert, UserCheck, Users, Wallet } from 'lucide-react';
-import { getView, monthLabel } from '@/lib/dataset';
+import { monthLabel } from '@/lib/dataset';
 import { listMonth } from '@/lib/jadwalPromo';
 import { UpcomingPromos } from '@/components/PromoCalendar';
 import { CHANNEL_CRM, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
@@ -35,7 +36,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
   await connection(); // tanggal hari ini dihitung saat request, bukan saat prerender
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
-  const [{ ds, view }, promos] = await Promise.all([getView(produk), listMonth(today.slice(0, 7))]);
+  const [{ ds, view }, promos] = await Promise.all([getScopedView(produk), listMonth(today.slice(0, 7))]);
   const cs = view.customers;
 
   const repeaters = cs.filter((c) => c.orders > 1).length;
@@ -74,12 +75,13 @@ async function Dashboard({ searchParams }: { searchParams: Promise<SearchParams>
 
   return (
     <>
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <ProductSelect value={produk} />
-      </Form>
-      <RangeFilter path="/" sp={sp} range={range} today={today} allFrom={START_DATE} note="berlaku untuk baris Periode" />
+      <RangeFilter path="/" sp={sp} range={range} today={today} allFrom={START_DATE} note="berlaku untuk baris Periode">
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <ProductSelect value={produk} />
+        </Form>
+      </RangeFilter>
 
       <h2 className="section-title">
         Periode {formatDate(range.dari)} - {formatDate(range.sampai)}

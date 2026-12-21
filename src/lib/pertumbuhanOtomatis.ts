@@ -272,3 +272,21 @@ export function teamProgressSheet(r: GrowthReport): XlsxSheet {
     ]),
   };
 }
+
+/** Laporan untuk satu CS (bukan admin): hanya baris dia, dan angka "tim" = angka dia sendiri. */
+export function scopeGrowth(r: GrowthReport, key: string): GrowthReport {
+  const rows = r.rows.filter((row) => row.key === key);
+  const own = rows[0];
+  const emptyMonth = (): MonthCell => ({ ...emptyCapaian(), targetAlamat: null, targetBox: null, boxForTarget: 0 });
+  const team = Array.from({ length: 12 }, (_, i) => (own ? { ...own.months[i], boxForTarget: own.months[i].qty } : emptyMonth()));
+  const mtdTeam = r.mtd?.perKey.get(key);
+  return {
+    ...r,
+    rows,
+    team,
+    teamTargets: r.teamTargets.map(() => ({ targetAlamat: null, targetBox: null })),
+    teamTotal: own ? own.total : emptyCapaian(),
+    prevDecemberTeam: r.prevDecember.get(key) ?? 0,
+    mtd: r.mtd ? { ...r.mtd, team: mtdTeam ?? { cur: emptyCapaian(), prev: emptyCapaian(), last: emptyCapaian() } } : null,
+  };
+}

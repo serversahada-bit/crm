@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { getScope, ownPhones } from '@/lib/scope';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, CalendarClock, MessageCircle, Repeat, ShoppingBag, Wallet } from 'lucide-react';
@@ -47,6 +48,9 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
   const all = (await getView('all')).view;
   const c = view.byPhone.get(phone) ?? all.byPhone.get(phone);
   if (!c) notFound();
+  // CS hanya boleh membuka customer miliknya (pegangan / yang dia layani).
+  const own = await ownPhones(await getScope());
+  if (own && !own.has(phone)) notFound();
 
   const rows = history(ds, phone);
   const segment = SEGMENT_BY_ID[c.segment];

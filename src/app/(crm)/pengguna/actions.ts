@@ -4,7 +4,7 @@ import { refresh } from 'next/cache';
 import { createSession, requireAdmin } from '@/lib/auth';
 import { hashPassword } from '@/lib/password';
 import { canManageUser, isAdminRole } from '@/lib/roles';
-import { field, FormState, newPasswordError, readRole, readUsername, usernameError } from '@/lib/userForm';
+import { field, FormState, newPasswordError, readKaryawan, readRole, readUsername, usernameError } from '@/lib/userForm';
 import {
   countActiveAdmins,
   findUserById,
@@ -12,6 +12,7 @@ import {
   insertUser,
   setUserActive,
   updateUserPassword,
+  updateKaryawan,
   updateUserProfile,
 } from '@/lib/users';
 
@@ -30,13 +31,14 @@ export async function createUser(_prev: FormState, fd: FormData): Promise<FormSt
   if (error) return { error };
   if (await findUserByUsername(username)) return { error: `Username "${username}" sudah dipakai.` };
 
-  await insertUser({
+  const id = await insertUser({
     username,
     nama,
     passwordHash: await hashPassword(String(fd.get('password'))),
     role: readRole(fd),
     namaCs: field(fd, 'nama_cs') || null,
   });
+  await updateKaryawan(id, readKaryawan(fd));
   refresh();
   return { ok: `Akun "${username}" berhasil dibuat.` };
 }
@@ -54,6 +56,7 @@ export async function updateUser(_prev: FormState, fd: FormData): Promise<FormSt
     return { error: 'Minimal harus ada 1 admin aktif.' };
   }
   await updateUserProfile(target.id, { nama, role, namaCs: field(fd, 'nama_cs') || null });
+  await updateKaryawan(target.id, readKaryawan(fd));
   refresh();
   return { ok: target.id === me.id && !isAdminRole(role) ? 'Tersimpan. Anda bukan admin lagi.' : 'Perubahan tersimpan.' };
 }

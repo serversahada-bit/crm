@@ -9,6 +9,8 @@ import { parseMoney, parseSheetDate, splitSheetLine } from '@/lib/promoForm';
 import { formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+import { InputModeToggle, useInputMode } from './InputMode';
+import { SheetColumn, SheetGrid, SheetValues } from './SheetGrid';
 
 type Filter<T extends string> = 'all' | T;
 
@@ -31,10 +33,9 @@ export function JadwalPromoManager({
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadKey, setUploadKey] = useState(0);
   const sorted = useMemo(() => sortFromToday(records, today), [records, today]);
+  const { mode } = useInputMode();
 
-  return (
-    <>
-      <PromoSheet month={month} records={sorted} produk={produk} query={query} today={today}>
+  const toolbar = (
         <div className="filter-bar boxed promo-toolbar">
           <label className="field">
             <span>Produk</span>
@@ -70,7 +71,17 @@ export function JadwalPromoManager({
             </a>
           </div>
         </div>
-      </PromoSheet>
+  );
+
+  return (
+    <>
+      {mode === 'crud' ? (
+        <PromoCrud month={month} records={sorted} produk={produk} query={query} toolbar={toolbar} />
+      ) : (
+        <PromoSheet month={month} records={sorted} produk={produk} query={query} today={today}>
+          {toolbar}
+        </PromoSheet>
+      )}
 
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Jadwal Promo">
         <UploadPromoForm key={uploadKey} month={month} />
@@ -502,6 +513,7 @@ function PromoSheet({
             </>
           )}
         </span>
+        <InputModeToggle />
       </div>
       <div className="table-wrapper sheet-scroll">
         <table className="sheet-grid promo-sheet">
@@ -652,5 +664,93 @@ function PromoSheet({
         (urutan kolom sama dengan template) lalu tempel di sel Mulai Blast; produk &quot;Semua&quot; otomatis jadi satu baris per produk.
       </p>
     </section>
+  );
+}
+
+// ================= Mode Form (Tambah / Edit / Hapus) =================
+
+/** Jadwal promo mode Form: tabel baca saja + form popup dari kolom yang sama, disimpan dengan server action yang sama. */
+function PromoCrud({
+  month,
+  records,
+  produk,
+  query,
+  toolbar,
+}: {
+  month: string;
+  records: JadwalPromoRecord[];
+  produk: Filter<JpProduct>;
+  query: string;
+  toolbar: React.ReactNode;
+}) {
+  const sheetRecords = records.map((r) => {
+    const row = fromRecord(r);
+    const values: SheetValues = { bulan: r.bulan, produk: row.produk, valueCreation: row.valueCreation.join(',') };
+    for (const k of TEXT_KEYS) values[k] = row[k];
+    return { id: r.id, values };
+  });
+  const columns: SheetColumn[] = COLUMNS.map((c): SheetColumn => {
+    const base = { key: c.key, label: c.label, sticky: c.key === 'tanggal', max: c.max, placeholder: c.placeholder };
+    if (c.kind === 'produk') return { ...base, width: 150, kind: 'select', options: JP_PRODUCTS.map((p) => ({ value: p.code, label: p.label })) };
+    if (c.kind === 'vc') return { ...base, width: 190, kind: 'multi', options: VALUE_CREATION.map((v) => ({ value: v, label: VC_SHORT[v] ?? v })) };
+    if (c.kind === 'num') return { ...base, width: 92, kind: 'num' };
+    if (c.kind === 'tanggal') return { ...base, width: 112, kind: 'text', bold: true, placeholder: '05/12/2026 atau All day' };
+    return { ...base, width: c.kind === 'area' ? 200 : 130, kind: c.kind === 'area' ? 'area' : 'text' };
+  });
+  columns.splice(columns.findIndex((c) => c.key === 'evaluasi'), 0, {
+    key: 'upsell',
+    label: 'Up Sell',
+    width: 80,
+    kind: 'calc',
+    calc: (v) => {
+      const up = promoUpsell({ alamat: parseMoney(v.alamat ?? ''), box: parseMoney(v.box ?? '') });
+      return up === null ? '' : formatNumber(up, 2);
+    },
+  });
+  const q = query.trim().toLowerCase();
+  return (
+    <SheetGrid
+      name="promo"
+      mode="crud"
+      itemLabel="promo"
+      toolbar={toolbar}
+      records={sheetRecords}
+      columns={columns}
+      defaults={{ ...Object.fromEntries(TEXT_KEYS.map((k) => [k, ''])), bulan: month, produk: produk === 'all' ? 'GM' : produk, valueCreation: '' }}
+      required={['tanggal', 'promo']}
+      filter={(v) => (produk === 'all' || v.produk === produk) && (!q || `${v.promo} ${v.program} ${v.peruntukan} ${v.keterangan} ${v.evaluasi}`.toLowerCase().includes(q))}
+      save={async (id, v) => {
+        const tanggal = readTanggal(v.tanggal, v.bulan || month);
+        if (tanggal === null) return { error: 'Mulai Blast tidak terbaca. Contoh: 05/12/2026, 5 Des, 5, atau All day.' };
+        const r = await savePromoRow({
+          id,
+          bulan: v.bulan || month,
+          tanggal,
+          produk: v.produk,
+          promo: v.promo,
+          program: v.program,
+          peruntukan: v.peruntukan,
+          dataBulan: v.dataBulan,
+          keterangan: v.keterangan,
+          jadwalDesain: v.jadwalDesain,
+          jumlahBonus: v.jumlahBonus,
+          sisaBonus: v.sisaBonus,
+          alamat: v.alamat,
+          box: v.box,
+          valueCreation: v.valueCreation.split(',').filter(Boolean),
+          evaluasi: v.evaluasi,
+        });
+        return r.error ? r : { id: r.id, values: { tanggal: tglText(tanggal), bulan: tanggal ? tanggal.slice(0, 7) : v.bulan || month } };
+      }}
+      remove={deletePromoRow}
+      deleteLabel={(v) => `promo ${jpProductLabel(v.produk)}: ${v.promo.slice(0, 40)}`}
+      title={
+        <>
+          <strong>Jadwal promo</strong>
+          {produk !== 'all' && ` · ${jpProductLabel(produk)}`}
+        </>
+      }
+      help="Mulai Blast boleh 05/12/2026, 5 Des, cukup 5 (bulan ini), atau All day. Satu baris = satu produk."
+    />
   );
 }

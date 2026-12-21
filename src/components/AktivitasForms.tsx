@@ -21,6 +21,8 @@ import { splitSheetLine } from '@/lib/promoForm';
 import { formatDate, formatNumber } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+import { InputModeToggle, useInputMode } from './InputMode';
+import { SheetColumn, SheetGrid, SheetValues } from './SheetGrid';
 
 type Person = { nama: string; posisi: string; terakhir: string };
 type Filter<T extends string> = 'all' | T;
@@ -44,6 +46,7 @@ const COLUMNS: { key: Col; label: string; className: string; placeholder?: strin
   { key: 'feedback', label: 'Feedback', className: 'col-feedback' },
 ];
 const TEXTAREA_COLS: Col[] = ['aktivitas', 'remarks', 'feedback'];
+const TEXT_AREA: string[] = TEXTAREA_COLS;
 const BLANK_ROWS = 3;
 
 type RowState = 'idle' | 'dirty' | 'saving' | 'error';
@@ -199,6 +202,7 @@ export function AktivitasManager({
 
   const posisiOf = (n: string) => people.find((p) => p.nama === n.trim().toUpperCase())?.posisi ?? '';
   const defaultNama = nama !== 'all' ? nama : myName;
+  const { mode: inputMode } = useInputMode();
 
   /** Isian otomatis saat baris kosong mulai diisi: nama (filter / akun sendiri), posisi, dan jam mulai = jam selesai terakhir orang itu. */
   function prefill(row: GridRow): Partial<GridRow> {
@@ -537,6 +541,17 @@ export function AktivitasManager({
           </div>
         )}
         </section>
+      ) : inputMode === 'crud' ? (
+        <AktivitasCrud
+          tanggal={tanggal}
+          records={records}
+          toolbar={toolbar}
+          nama={nama}
+          status={status}
+          query={q}
+          nameOptions={nameOptions}
+          defaults={{ nama: defaultNama, posisi: posisiOf(defaultNama), status: 'Done' }}
+        />
       ) : (
       <section className="table-card">
         {toolbar}
@@ -560,6 +575,7 @@ export function AktivitasManager({
               </>
             )}
           </span>
+          <InputModeToggle />
           {nama !== 'all' && (
             <button type="button" className="link" onClick={() => setNama('all')}>
               Tampilkan semua orang
@@ -731,5 +747,83 @@ function ImportAktivitasForm({ tanggal }: { tanggal: string }) {
       <FormMessage state={state} />
       <SubmitButton pending="Mengimpor...">Impor</SubmitButton>
     </form>
+  );
+}
+
+// ================= Mode Form (Tambah / Edit / Hapus) =================
+
+/** Aktivitas satu tanggal mode Form: tabel baca saja + form popup dari kolom yang sama, disimpan dengan server action yang sama. */
+function AktivitasCrud({
+  tanggal,
+  records,
+  toolbar,
+  nama,
+  status,
+  query,
+  nameOptions,
+  defaults,
+}: {
+  tanggal: string;
+  records: AktivitasRecord[];
+  toolbar: React.ReactNode;
+  nama: string;
+  status: Filter<AktivitasStatus>;
+  query: string;
+  nameOptions: string[];
+  defaults: { nama: string; posisi: string; status: AktivitasStatus };
+}) {
+  const sheetRecords = records.map((r) => {
+    const row = fromRecord(r);
+    const values: SheetValues = {};
+    for (const c of COLUMNS) values[c.key] = row[c.key];
+    return { id: r.id, values, note: r.by ? `Diubah ${r.by} ${r.at.slice(0, 16)}` : undefined };
+  });
+  const columns: SheetColumn[] = COLUMNS.map((c): SheetColumn => {
+    const width = c.key === 'aktivitas' ? 280 : c.key === 'remarks' ? 220 : c.key === 'feedback' ? 180 : c.key === 'mulai' || c.key === 'selesai' ? 72 : 120;
+    if (c.key === 'status') return { key: c.key, label: c.label, width, kind: 'select', options: AKTIVITAS_STATUSES.map((x) => ({ value: x, label: x })) };
+    if (TEXT_AREA.includes(c.key)) return { key: c.key, label: c.label, width, kind: 'area', max: c.key === 'remarks' ? 1000 : 500 };
+    return {
+      key: c.key,
+      label: c.label,
+      width,
+      kind: 'text',
+      sticky: c.key === 'nama',
+      bold: c.key === 'nama',
+      upper: c.key === 'nama' || c.key === 'posisi',
+      list: c.key === 'nama' ? nameOptions : c.key === 'posisi' ? POSISI_SUGGESTIONS : undefined,
+      placeholder: c.placeholder,
+      max: c.key === 'nama' ? 100 : c.key === 'posisi' ? 50 : 5,
+    };
+  });
+  return (
+    <SheetGrid
+      name="aktivitas-form"
+      mode="crud"
+      itemLabel="aktivitas"
+      toolbar={toolbar}
+      records={sheetRecords}
+      columns={columns}
+      defaults={{ nama: defaults.nama, posisi: defaults.posisi, aktivitas: '', status: defaults.status, mulai: '', selesai: '', remarks: '', feedback: '' }}
+      required={['nama', 'aktivitas']}
+      filter={(v) =>
+        (nama === 'all' || v.nama === nama) && (status === 'all' || v.status === status) && (!query || `${v.aktivitas} ${v.remarks} ${v.feedback}`.toLowerCase().includes(query))
+      }
+      save={async (id, v) => {
+        const mulai = v.mulai.trim() ? parseTime(v.mulai) : '';
+        const selesai = v.selesai.trim() ? parseTime(v.selesai) : '';
+        if ((v.mulai.trim() && !mulai) || (v.selesai.trim() && !selesai)) return { error: 'Format jam tidak valid, contoh 08.00 atau 13.30.' };
+        const r = await saveAktivitasRow({ id, tanggal, nama: v.nama, posisi: v.posisi, aktivitas: v.aktivitas, status: v.status, mulai, selesai, remarks: v.remarks, feedback: v.feedback });
+        return r.error ? r : { id: r.id, values: { nama: v.nama.trim().toUpperCase(), posisi: v.posisi.trim().toUpperCase(), mulai: dotTime(mulai), selesai: dotTime(selesai) } };
+      }}
+      remove={deleteAktivitasRow}
+      deleteLabel={(v) => `aktivitas ${v.nama}: ${v.aktivitas.slice(0, 40)}`}
+      title={
+        <>
+          <strong>Aktivitas · {formatDate(tanggal)}</strong>
+          {nama !== 'all' && ` · ${nama}`}
+        </>
+      }
+      help="Jam boleh ditulis 08.00, 8:00, atau 0800."
+    />
   );
 }

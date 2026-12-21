@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { getView } from '@/lib/dataset';
 import { campaignProgress, findCampaign, isBoughtBefore, loadMembers } from '@/lib/kampanye';
+import { getScope, scopeCampaign } from '@/lib/scope';
 import { titleCase, waLink } from '@/lib/normalize';
 import { buildXlsx, XlsxColumn } from '@/lib/xlsx';
 
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const tab = sp.get('tab') ?? '';
   const crm = sp.get('crm') ?? '';
 
-  const rows = campaignProgress(ds, campaign, await loadMembers(campaign.id))
+  const rows = campaignProgress(ds, ...scopeCampaign(await getScope(), campaign, await loadMembers(campaign.id)))
     .members.filter(
       (m) =>
         (tab === 'closing'

@@ -2,13 +2,14 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { BlastInput, createBlast, deleteBlast, updateBlast } from '@/lib/blasting';
+import { BLAST_TABLE, BlastInput, createBlast, deleteBlast, updateBlast } from '@/lib/blasting';
+import { csValue, getScope, NOT_OWN, ownsRow } from '@/lib/scope';
 import { isBlastProduct, isBlastType, TIME_RE } from '@/lib/blastingForm';
 import { DATE_RE, parseMoney } from '@/lib/promoForm';
 import { field } from '@/lib/userForm';
 import { toFormData } from '@/lib/sheetCells';
 
-// Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
+// Admin / SPV / Koordinator boleh mengubah semua baris; CS hanya barisnya sendiri dan nama CS selalu namanya.
 
 const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').slice(0, max);
 
@@ -53,7 +54,9 @@ function readInput(fd: FormData): BlastInput | string {
 /** Simpan satu baris tabel jadwal blasting: tambah (id null) atau ubah. Isian memakai nama field form lama. */
 export async function saveBlastRow(id: number | null, values: Record<string, string>): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
-  const input = readInput(toFormData(values));
+  const scope = await getScope();
+  if (id && !(await ownsRow(scope, BLAST_TABLE, 'cs', id))) return { error: NOT_OWN };
+  const input = readInput(toFormData({ ...values, cs: csValue(scope, values.cs ?? '') }));
   if (typeof input === 'string') return { error: input };
   if (id) {
     if (!(await updateBlast(id, input, me.username))) return { error: 'Data ini sudah dihapus orang lain. Muat ulang halaman.' };
@@ -67,6 +70,6 @@ export async function saveBlastRow(id: number | null, values: Record<string, str
 
 export async function deleteBlastRow(id: number): Promise<void> {
   await requireUser();
-  if (Number.isInteger(id) && id > 0) await deleteBlast(id);
+  if (Number.isInteger(id) && id > 0 && (await ownsRow(await getScope(), BLAST_TABLE, 'cs', id))) await deleteBlast(id);
   refresh();
 }

@@ -1,7 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
-import { requireUser } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
 import { deletePertumbuhan, updatePertumbuhan, upsertPertumbuhan } from '@/lib/pertumbuhan';
 import { bulanLabel, parsePertumbuhanSheet, PertumbuhanInput } from '@/lib/pertumbuhanForm';
 import { parseNumber } from '@/lib/performaBlastForm';
@@ -24,7 +24,7 @@ function readTahun(fd: FormData): number | null {
 }
 
 export async function savePertumbuhan(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const tahun = readTahun(fd);
   if (!tahun) return { error: 'Tahun tidak valid.' };
   const bulan = Number(field(fd, 'bulan'));
@@ -56,7 +56,7 @@ export async function savePertumbuhan(_prev: FormState, fd: FormData): Promise<F
 }
 
 export async function deletePertumbuhanAction(fd: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(field(fd, 'id'));
   if (!Number.isInteger(id) || id <= 0) return;
   await deletePertumbuhan(id);
@@ -64,7 +64,7 @@ export async function deletePertumbuhanAction(fd: FormData) {
 }
 
 export async function importPertumbuhanSheet(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const tahun = readTahun(fd);
   if (!tahun) return { error: 'Isi tahun data yang ditempel.' };
   const cs = field(fd, 'cs').replace(/\s+/g, ' ').toUpperCase().slice(0, 100);
@@ -82,7 +82,7 @@ export async function importPertumbuhanSheet(_prev: FormState, fd: FormData): Pr
  * sebelumnya punya target (had_i): targetnya dihapus (diisi kosong).
  */
 export async function saveTeamTargetsAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const tahun = readTahun(fd);
   if (!tahun) return { error: 'Tahun tidak valid.' };
   const bulan = Number(field(fd, 'bulan'));
@@ -104,7 +104,7 @@ export async function saveTeamTargetsAction(_prev: FormState, fd: FormData): Pro
 
 /** Simpan target satu CS (satu baris tabel target). Kosong = target dihapus; capaian tetap dihitung otomatis. */
 export async function saveTeamTargetRow(tahun: number, bulan: number, csRaw: string, alamat: string, box: string): Promise<{ error?: string }> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   if (!Number.isInteger(tahun) || tahun < 2020 || tahun > 2100) return { error: 'Tahun tidak valid.' };
   if (!Number.isInteger(bulan) || bulan < 1 || bulan > 12) return { error: 'Bulan tidak valid.' };
   const cs = csRaw.replace(/\s+/g, ' ').toUpperCase().slice(0, 100);

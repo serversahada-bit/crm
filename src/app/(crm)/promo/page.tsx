@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { currentOwnFilter } from '@/lib/scope';
 import { rangeQuery, readRange, thisMonth } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
@@ -33,32 +34,33 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const sp = await searchParams;
   const range = readRange(sp, thisMonth(todayWib()));
   const produk = REPORT_PRODUCTS.some((p) => p.code === param(sp, 'produk')) ? param(sp, 'produk') : '';
-  const r = await promoReport(await getDataset(), range, produk);
+  const r = await promoReport(await getDataset(), range, produk, await currentOwnFilter());
   const t = r.total;
   const hasSp = r.totalSalesPromotion > 0;
   const kirim = t.ongkir + t.fee; // ongkir + biaya penanganan COD
 
   return (
     <>
-      <RangeFilter path="/promo" sp={sp} range={range} today={todayWib()} />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <label className="field">
-          <span>Produk</span>
-          <AutoSubmitSelect name="produk" defaultValue={produk}>
-            <option value="">Semua produk</option>
-            {REPORT_PRODUCTS.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <a className="btn-ghost filter-action" href={`/api/export/promo?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
-          <Download size={15} /> Export Excel
-        </a>
-      </Form>
+      <RangeFilter path="/promo" sp={sp} range={range} today={todayWib()}>
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <label className="field">
+            <span>Produk</span>
+            <AutoSubmitSelect name="produk" defaultValue={produk}>
+              <option value="">Semua produk</option>
+              {REPORT_PRODUCTS.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.label}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <a className="btn-ghost filter-action" href={`/api/export/promo?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
+            <Download size={15} /> Export Excel
+          </a>
+        </Form>
+      </RangeFilter>
 
       <div className="stats-grid">
         <Kpi label="Omset CRM" value={formatCompactRupiah(t.omset)} hint={`${formatNumber(t.closing)} closing · ${formatNumber(t.qty)} box`} icon={Wallet} />

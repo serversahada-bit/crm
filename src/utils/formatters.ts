@@ -54,3 +54,9 @@ export function formatPhone(phone: string): string {
   const local = phone.startsWith('62') ? '0' + phone.slice(2) : phone;
   return local.replace(/^(\d{4})(\d{4})(\d+)$/, '$1-$2-$3');
 }
+
+/** "AINUN PURWINING DYAH" -> "AD" (huruf depan kata pertama & terakhir). */
+export function initials(nama: string): string {
+  const w = nama.replace(/[^\p{L}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] ?? '') + (w.length > 1 ? w[w.length - 1][0] : (w[0]?.[1] ?? ''))).toUpperCase();
+}

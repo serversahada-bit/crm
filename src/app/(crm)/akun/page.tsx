@@ -3,6 +3,8 @@ import { requireUser } from '@/lib/auth';
 import { Card, LoadingBlock, PageHeader } from '@/components/ui';
 import { ChangeOwnPasswordForm } from '@/components/UserForms';
 import { ROLE_LABEL } from '@/lib/roles';
+import { inputModeFor } from '@/lib/settings';
+import { InputModeSettings } from '@/components/InputModeSettings';
 
 export default function AkunPage() {
   return (
@@ -17,6 +19,7 @@ export default function AkunPage() {
 
 async function Akun() {
   const me = await requireUser();
+  const mode = me.role === 'superadmin' ? await inputModeFor(me.id) : null;
   return (
     <div className="grid-2">
       <Card title="Profil">
@@ -45,6 +48,14 @@ async function Akun() {
       <Card title="Ganti Password" description="Setelah diganti, perangkat lain yang sedang login akan otomatis keluar.">
         <ChangeOwnPasswordForm />
       </Card>
+      {mode && (
+        <Card
+          title="Mode Input Tabel"
+          description="Khusus Super Admin. Cara mengisi data di tabel (Daily Activity, Jadwal Promo, Blasting, Respon, Nomor CRM, Matriks, Kampanye, Target). Untuk akun Anda bisa juga diganti cepat lewat tombol Excel / Form di pojok tabel."
+        >
+          <InputModeSettings userMode={mode.userMode} defaultMode={mode.defaultMode} />
+        </Card>
+      )}
     </div>
   );
 }

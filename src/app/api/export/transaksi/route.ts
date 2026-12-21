@@ -4,6 +4,7 @@ import { getDataset } from '@/lib/dataset';
 import { DATE_RE } from '@/lib/promoForm';
 import { EXPORT_MAX_DAYS, transaksiSheet } from '@/lib/transaksi';
 import { buildXlsxBook } from '@/lib/xlsx';
+import { getScope, ownPhones } from '@/lib/scope';
 
 /** Export Riwayat Transaksi: ?dari=YYYY-MM-DD&sampai=YYYY-MM-DD[&status=...][&q=...], filter sama dengan halaman. */
 export async function GET(request: NextRequest) {
@@ -17,7 +18,15 @@ export async function GET(request: NextRequest) {
   if (!(days <= EXPORT_MAX_DAYS)) return new Response(`Rentang tanggal export maksimal ${EXPORT_MAX_DAYS} hari.`, { status: 400 });
 
   const ds = await getDataset();
-  const sheet = await transaksiSheet(ds, { q: (sp.get('q') ?? '').trim(), dari, sampai, status: sp.get('status') ?? '' });
+  const scope = await getScope();
+  const phones = await ownPhones(scope);
+  const sheet = await transaksiSheet(ds, {
+    q: (sp.get('q') ?? '').trim(),
+    dari,
+    sampai,
+    status: sp.get('status') ?? '',
+    own: phones ? { key: scope.key, phones } : null,
+  });
   const file = await buildXlsxBook([sheet]);
   return new Response(new Uint8Array(file), {
     headers: {

@@ -4,6 +4,7 @@ import { PageTabs } from '@/components/PageTabs';
 import { requireUser } from '@/lib/auth';
 import { SearchParams } from '@/lib/params';
 import { listLatest, listRange } from '@/lib/nomorWa';
+import { getScope, ownRows } from '@/lib/scope';
 import { rangeQuery, readRange, thisMonth } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
 import { countStatus } from '@/lib/nomorWaForm';
@@ -43,7 +44,10 @@ async function NomorWa({ searchParams, view }: { searchParams: Promise<SearchPar
   const range = readRange(sp, thisMonth(today));
   const month = range.sampai.slice(0, 7);
 
-  const [records, latest] = await Promise.all([listRange(range.dari, range.sampai), listLatest()]);
+  const [allRecords, allLatest, scope] = await Promise.all([listRange(range.dari, range.sampai), listLatest(), getScope()]);
+  // CS hanya melihat nomor WA yang dia pegang.
+  const records = ownRows(allRecords, scope, (r) => r.cs);
+  const latest = ownRows(allLatest, scope, (r) => r.cs);
   // Kartu ringkasan = status pada tanggal terakhir yang terisi di bulan ini.
   const lastDate = records.length ? records[records.length - 1].tanggal : null;
   const lastDay = countStatus(records.filter((r) => r.tanggal === lastDate));

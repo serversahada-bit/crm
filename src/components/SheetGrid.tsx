@@ -2,15 +2,20 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, FocusEvent, KeyboardEvent } from 'react';
-import { AlertCircle, Check, Loader2, Trash2 } from 'lucide-react';
-import { parseMoney, splitSheetLine } from '@/lib/promoForm';
-import { formatNumber } from '@/utils/formatters';
+import { AlertCircle, Check, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { parseMoney, parseSheetDate, splitSheetLine } from '@/lib/promoForm';
+import { formatDate, formatNumber } from '@/utils/formatters';
+import { InputModeToggle, useInputMode } from './InputMode';
+import { Modal } from './Modal';
 
 /**
  * Tabel isian seperti spreadsheet yang dipakai bersama oleh halaman-halaman input (pola sama dengan Daily Activity):
  * ketik langsung di sel, tersimpan otomatis per baris saat sel ditinggalkan, baris kosong di bawah untuk data baru,
  * Enter / panah pindah baris, Esc batal, dan tempel beberapa baris sekaligus dari Google Sheet / Excel.
  * Semua isian disimpan sebagai teks seperti yang tampil; halaman yang memakai mengubahnya ke data asli saat menyimpan.
+ *
+ * Mode Form (pengaturan Akun Saya / default admin / tombol cepat di tabel): tabel hanya dibaca, data ditambah / diubah lewat
+ * form popup yang dibuat dari kolom yang sama dan disimpan dengan fungsi `save` yang sama.
  */
 
 export type SheetValues = Record<string, string>;
@@ -19,8 +24,8 @@ export interface SheetColumn {
   key: string;
   label: string;
   width: number; // px
-  kind: 'text' | 'area' | 'num' | 'select' | 'check' | 'calc';
-  options?: readonly { value: string; label: string }[]; // select
+  kind: 'text' | 'area' | 'num' | 'select' | 'check' | 'calc' | 'date' | 'multi';
+  options?: readonly { value: string; label: string }[]; // select / multi (isian multi = nilai dipisah koma)
   list?: readonly string[]; // saran isian (datalist) untuk text
   placeholder?: string; // tampil di baris kosong
   max?: number;
@@ -32,6 +37,7 @@ export interface SheetColumn {
   calc?: (v: SheetValues) => React.ReactNode; // kolom hitungan (baca saja)
   disabled?: (v: SheetValues) => boolean;
   paste?: (raw: string) => string; // ubah isian tempelan, mis. tanggal / produk
+  emptyText?: string; // teks tampilan bila sel kosong (mode Form), mis. "Semua orang"
 }
 
 export interface SheetRecord {
@@ -64,12 +70,51 @@ function formatNum(col: SheetColumn, raw: string): string {
   return raw.trim() === '' ? '' : formatNumber(parseMoney(raw));
 }
 
+/** Teks tampilan satu sel (mode Form / baca saja). */
+function displayValue(col: SheetColumn, v: SheetValues): React.ReactNode {
+  const x = v[col.key] ?? '';
+  if (!x && col.emptyText && col.kind !== 'calc') return <span className="muted-small">{col.emptyText}</span>;
+  switch (col.kind) {
+    case 'calc':
+      return col.calc?.(v);
+    case 'select':
+      return col.options?.find((o) => o.value === x)?.label ?? x;
+    case 'check':
+      return x === '1' ? '✓' : '';
+    case 'date':
+      return x ? formatDate(x) : '';
+    case 'multi':
+      return multiOf(x)
+        .map((val) => col.options?.find((o) => o.value === val)?.label ?? val)
+        .join(', ');
+    default:
+      return x;
+  }
+}
+
+/** Kolom yang boleh dibungkus di tampilan baca (teks panjang); tanggal, angka, pilihan, dll. tetap satu baris. */
+const isWrapping = (c: SheetColumn) => c.kind === 'area' || c.kind === 'multi' || c.kind === 'select' || (c.kind === 'text' && (c.max ?? 0) > 60);
+
+const multiOf = (x: string) => x.split(',').map((t) => t.trim()).filter(Boolean);
+/** Nyalakan / matikan satu pilihan di isian multi, urut sesuai daftar pilihan. */
+const toggleMulti = (col: SheetColumn, current: string, value: string) => {
+  const on = new Set(multiOf(current));
+  if (on.has(value)) on.delete(value);
+  else on.add(value);
+  return (col.options ?? []).map((o) => o.value).filter((o) => on.has(o)).join(',');
+};
+
 /** Isian tempelan untuk satu kolom. */
 function pasteValue(col: SheetColumn, raw: string, current: string): string {
   const v = raw.trim();
   if (col.paste) return col.paste(v);
   if (col.kind === 'num') return formatNum(col, v);
   if (col.kind === 'check') return CHECK_TRUE.test(v) ? '1' : '';
+  if (col.kind === 'date') return parseSheetDate(v) ?? current;
+  if (col.kind === 'multi') {
+    const low = v.toLowerCase();
+    return (col.options ?? []).filter((o) => low.includes(o.label.toLowerCase()) || low.includes(o.value.toLowerCase())).map((o) => o.value).join(',');
+  }
   if (col.kind === 'select') {
     const low = v.toLowerCase();
     const opt =
@@ -97,6 +142,9 @@ export function SheetGrid({
   footer,
   readOnly = false,
   blankRows = 3,
+  mode,
+  rowActions,
+  itemLabel = 'data',
 }: {
   name: string; // dipakai untuk id datalist
   records: SheetRecord[];
@@ -113,7 +161,13 @@ export function SheetGrid({
   footer?: (rows: SheetValues[]) => Record<string, React.ReactNode>;
   readOnly?: boolean;
   blankRows?: number;
+  mode?: 'excel' | 'crud'; // paksa satu mode; biasanya mengikuti pilihan user (Excel / Form)
+  rowActions?: (id: number, v: SheetValues) => React.ReactNode; // tombol tambahan per baris, mis. buka detail
+  itemLabel?: string; // nama satu baris di form, mis. "blast", "respon"
 }) {
+  const inputMode = useInputMode();
+  const crud = !readOnly && (mode ?? inputMode.mode) === 'crud';
+  const allowAdd = blankRows > 0;
   const keys = columns.filter((c) => c.kind !== 'calc').map((c) => c.key);
   const isBlank = (r: Row) => !r.id && same(r.values, r.base, keys);
   const blankRow = (d: SheetValues): Row => ({ key: newKey(), id: null, values: { ...d }, base: { ...d }, note: '', state: 'idle', error: '' });
@@ -234,15 +288,55 @@ export function SheetGrid({
     }
   }
 
+  // ----- mode Form: tambah / ubah lewat popup -----
+  const [form, setForm] = useState<{ key: string | null; values: SheetValues; error: string; saving: boolean } | null>(null);
+  const openForm = (row: Row | null) => setForm({ key: row?.key ?? null, values: { ...(row ? row.values : defaults) }, error: '', saving: false });
+  const formSet = (k: string, v: string) => setForm((f) => (f ? { ...f, values: { ...f.values, [k]: v }, error: '' } : f));
+
+  async function submitForm(addAnother: boolean) {
+    if (!form || form.saving) return;
+    const missing = columns.filter((c) => required.includes(c.key) && !(form.values[c.key] ?? '').trim());
+    if (missing.length) {
+      setForm({ ...form, error: `Isi ${missing.map((c) => c.label).join(' & ')} dulu.` });
+      return;
+    }
+    const row = form.key ? rowsRef.current.find((r) => r.key === form.key) : undefined;
+    setForm({ ...form, saving: true, error: '' });
+    let result: SheetSaveResult;
+    try {
+      result = await save(row?.id ?? null, form.values);
+    } catch {
+      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+    }
+    if (result.error) {
+      const error = result.error;
+      setForm((f) => (f ? { ...f, saving: false, error } : f));
+      return;
+    }
+    const values = { ...form.values, ...result.values };
+    if (row) patch(row.key, { values, base: values, state: 'idle', error: '' });
+    else {
+      const added: Row = { key: newKey(), id: result.id ?? null, values, base: values, note: '', state: 'idle', error: '' };
+      const list = rowsRef.current;
+      const firstBlank = list.findIndex((r) => r.id === null && isBlank(r));
+      setRows(firstBlank === -1 ? [...list, added] : [...list.slice(0, firstBlank), added, ...list.slice(firstBlank)]);
+    }
+    setForm(addAnother ? { key: null, values: { ...defaults }, error: '', saving: false } : null);
+  }
+
   // ----- tampilan -----
   // Baris yang sedang diedit / belum tersimpan tetap tampil walau tidak cocok filter, supaya tidak hilang saat diketik.
-  const visible = rows.filter((r) => r.id === null || r.state !== 'idle' || !filter || filter(r.values));
+  // Mode Form: hanya data yang sudah tersimpan.
+  const visible = crud
+    ? rows.filter((r) => r.id !== null && (!filter || filter(r.values)))
+    : rows.filter((r) => r.id === null || r.state !== 'idle' || !filter || filter(r.values));
   const shownSaved = visible.filter((r) => r.id !== null).map((r) => r.values);
   const unsaved = rows.filter((r) => r.state === 'dirty' || r.state === 'saving').length;
   const errors = rows.filter((r) => r.state === 'error').length;
-  const total = 40 + columns.reduce((n, c) => n + c.width, 0) + (readOnly ? 0 : 38);
+  const actionW = readOnly ? 0 : (crud ? 76 : 38) + (rowActions ? 32 : 0);
+  const total = 40 + columns.reduce((n, c) => n + c.width, 0) + actionW;
   const stickyLeft: Record<string, number> = {};
-  {
+  if (!crud) {
     let left = 40;
     for (const c of columns) {
       if (!c.sticky) break;
@@ -330,7 +424,7 @@ export function SheetGrid({
       {toolbar}
       <div className="table-toolbar sheet-toolbar">
         <span>{title}</span>
-        {!readOnly && (
+        {!readOnly && !crud && (
           <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
             {errors ? (
               <>
@@ -347,16 +441,28 @@ export function SheetGrid({
             )}
           </span>
         )}
+        {!readOnly && (
+          <span className="sheet-actions">
+            {crud && allowAdd && (
+              <button type="button" className="btn-primary-gradient btn-sm-pad" onClick={() => openForm(null)}>
+                <Plus size={15} /> Tambah {itemLabel}
+              </button>
+            )}
+            <InputModeToggle />
+          </span>
+        )}
       </div>
       <div className="table-wrapper sheet-scroll">
-        <table className="sheet-grid sg-grid" style={{ minWidth: total }}>
-          <colgroup>
-            <col style={{ width: 40 }} />
-            {columns.map((c) => (
-              <col key={c.key} style={{ width: c.width }} />
-            ))}
-            {!readOnly && <col style={{ width: 38 }} />}
-          </colgroup>
+        <table className={`sheet-grid sg-grid${crud ? ' sg-auto' : ''}`} style={crud ? undefined : { minWidth: total }}>
+          {!crud && (
+            <colgroup>
+              <col style={{ width: 40 }} />
+              {columns.map((c) => (
+                <col key={c.key} style={{ width: c.width }} />
+              ))}
+              {!readOnly && <col style={{ width: actionW }} />}
+            </colgroup>
+          )}
           <thead>
             <tr>
               <th className="col-no sg-sticky" style={{ left: 0 }}>
@@ -388,7 +494,12 @@ export function SheetGrid({
             {visible.map((row, rowIdx) => {
               const blank = isBlank(row);
               return (
-                <tr key={row.key} className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : ''].filter(Boolean).join(' ') || undefined}>
+                <tr
+                  key={row.key}
+                  className={[blank ? 'is-blank' : '', row.state === 'error' ? 'is-error' : '', crud ? 'sg-crud-row' : ''].filter(Boolean).join(' ') || undefined}
+                  onDoubleClick={crud ? () => openForm(row) : undefined}
+                  title={crud ? 'Klik dua kali untuk mengubah' : undefined}
+                >
                   <td className="col-no sg-sticky" style={{ left: 0 }}>
                     {row.state === 'saving' ? (
                       <Loader2 size={13} className="spin" aria-label="Menyimpan" />
@@ -410,6 +521,61 @@ export function SheetGrid({
                     const value = row.values[c.key] ?? '';
                     const disabled = readOnly || (c.disabled?.(row.values) ?? false);
                     const label = `${c.label} baris ${rowIdx + 1}`;
+                    if (crud && c.kind !== 'calc')
+                      return (
+                        <td
+                          key={c.key}
+                          className={[cls, 'sg-view', c.kind === 'num' ? 'num' : '', isWrapping(c) ? '' : 'nowrap'].filter(Boolean).join(' ')}
+                          style={style}
+                        >
+                          {displayValue(c, row.values)}
+                        </td>
+                      );
+                    if (c.kind === 'date')
+                      return (
+                        <td key={c.key} className={cls} style={style}>
+                          <input
+                            type="date"
+                            className={`sheet-cell${c.bold ? ' strong' : ''}`}
+                            data-cell={`${rowIdx}-${colIdx}`}
+                            data-row={row.key}
+                            aria-label={label}
+                            value={value}
+                            disabled={disabled}
+                            onFocus={onCellFocus}
+                            onBlur={onCellBlur}
+                            onKeyDown={onCellKeyDown}
+                            onChange={(e) => edit(row.key, { [c.key]: e.currentTarget.value })}
+                          />
+                        </td>
+                      );
+                    if (c.kind === 'multi')
+                      return (
+                        <td key={c.key} className={cls} style={style}>
+                          <div className="vc-chips">
+                            {c.options?.map((o, i) => {
+                              const on = multiOf(value).includes(o.value);
+                              return (
+                                <button
+                                  key={o.value}
+                                  type="button"
+                                  className={`vc-chip${on ? ' on' : ''}`}
+                                  aria-pressed={on}
+                                  title={o.label}
+                                  disabled={disabled}
+                                  data-cell={i === 0 ? `${rowIdx}-${colIdx}` : undefined}
+                                  onClick={() => {
+                                    edit(row.key, { [c.key]: toggleMulti(c, value, o.value) });
+                                    if (!blank) void saveRow(row.key);
+                                  }}
+                                >
+                                  {o.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      );
                     if (c.kind === 'calc')
                       return (
                         <td key={c.key} className={cls} style={style}>
@@ -511,7 +677,13 @@ export function SheetGrid({
                     );
                   })}
                   {!readOnly && (
-                    <td className="col-aksi">
+                    <td className="col-aksi sg-actions">
+                      {row.id !== null && rowActions?.(row.id, row.values)}
+                      {crud && (
+                        <button type="button" className="icon-link" title="Ubah" aria-label={`Ubah baris ${rowIdx + 1}`} onClick={() => openForm(row)}>
+                          <Pencil size={14} />
+                        </button>
+                      )}
                       {!blank && remove && (
                         <button type="button" className="icon-link danger" title="Hapus baris" aria-label={`Hapus baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void removeRow(row)}>
                           <Trash2 size={14} />
@@ -557,6 +729,11 @@ export function SheetGrid({
       <p className="sheet-help muted-small">
         {readOnly ? (
           help
+        ) : crud ? (
+          <>
+            Mode Form: {allowAdd ? 'klik Tambah untuk data baru, ' : ''}ikon pensil (atau klik dua kali baris) untuk mengubah, ikon tempat sampah untuk
+            menghapus.{inputMode.canSwitch ? ' Ganti ke mode Excel lewat tombol di kanan atas tabel.' : ''} {help}
+          </>
         ) : (
           <>
             Ketik langsung di sel, tersimpan otomatis. <kbd>Enter</kbd> / <kbd>↓</kbd> pindah ke bawah, <kbd>Tab</kbd> ke kanan, <kbd>Esc</kbd> batalkan
@@ -573,6 +750,113 @@ export function SheetGrid({
             ))}
           </datalist>
         ))}
+      {crud && (
+        <Modal open={!!form} onClose={() => setForm(null)} title={form?.key ? `Ubah ${itemLabel}` : `Tambah ${itemLabel}`}>
+          {form && (
+            <form
+              className="auth-form sg-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitForm(false);
+              }}
+            >
+              <div className="sg-form-grid">
+                {columns.map((c) => {
+                  const v = form.values[c.key] ?? '';
+                  const disabled = c.disabled?.(form.values) ?? false;
+                  const wide = c.kind === 'area' || c.kind === 'multi';
+                  const req = required.includes(c.key);
+                  const head = (
+                    <span>
+                      {c.label}
+                      {req && <em className="sg-req"> *</em>}
+                    </span>
+                  );
+                  if (c.kind === 'calc')
+                    return (
+                      <div key={c.key} className="field">
+                        {head}
+                        <div className="sg-form-calc">{c.calc?.(form.values) || '-'}</div>
+                      </div>
+                    );
+                  if (c.kind === 'check')
+                    return (
+                      <label key={c.key} className="check-field sg-form-check">
+                        <input type="checkbox" checked={v === '1'} disabled={disabled} onChange={(e) => formSet(c.key, e.currentTarget.checked ? '1' : '')} />
+                        <span>{c.title ?? c.label}</span>
+                      </label>
+                    );
+                  if (c.kind === 'multi')
+                    return (
+                      <div key={c.key} className="field span-2">
+                        {head}
+                        <div className="chip-list">
+                          {c.options?.map((o) => (
+                            <label key={o.value} className="check-field">
+                              <input
+                                type="checkbox"
+                                checked={multiOf(v).includes(o.value)}
+                                disabled={disabled}
+                                onChange={() => formSet(c.key, toggleMulti(c, v, o.value))}
+                              />
+                              <span>{o.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  return (
+                    <label key={c.key} className={`field${wide ? ' span-2' : ''}`}>
+                      {head}
+                      {c.kind === 'select' ? (
+                        <select className="dropdown-select" value={v} disabled={disabled} onChange={(e) => formSet(c.key, e.currentTarget.value)}>
+                          {c.options?.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : c.kind === 'area' ? (
+                        <textarea className="input-text" rows={3} value={v} maxLength={c.max} disabled={disabled} placeholder={c.placeholder} onChange={(e) => formSet(c.key, e.currentTarget.value)} />
+                      ) : (
+                        <input
+                          className={`input-text${c.kind === 'num' ? ' num' : ''}`}
+                          type={c.kind === 'date' ? 'date' : 'text'}
+                          value={v}
+                          maxLength={c.max}
+                          disabled={disabled}
+                          placeholder={c.placeholder}
+                          inputMode={c.kind === 'num' ? (c.decimal ? 'decimal' : 'numeric') : undefined}
+                          list={c.list ? `${name}-${c.key}` : undefined}
+                          autoComplete="off"
+                          onChange={(e) => {
+                            const raw = e.currentTarget.value;
+                            formSet(c.key, c.kind === 'num' ? formatNum(c, raw) : c.upper ? raw.toUpperCase() : raw);
+                          }}
+                        />
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+              {form.error && <div className="form-msg error">{form.error}</div>}
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={() => setForm(null)}>
+                  Batal
+                </button>
+                {!form.key && allowAdd && (
+                  <button type="button" className="btn-ghost" disabled={form.saving} onClick={() => void submitForm(true)}>
+                    Simpan & tambah lagi
+                  </button>
+                )}
+                <button type="submit" className="btn-primary-gradient" disabled={form.saving}>
+                  {form.saving ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
     </section>
   );
 }

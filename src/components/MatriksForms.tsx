@@ -106,7 +106,7 @@ export function MatriksManager({ month, records }: { month: string; records: Mat
         deleteLabel={(v) => `matriks "${v.matriks}"`}
         title={
           <>
-            <strong>Matriks {divisiLabel(divisi)}</strong> · {shown.length} poin, {filled} sudah ada result · langsung ketik di tabel
+            <strong>Matriks {divisiLabel(divisi)}</strong> · {shown.length} poin, {filled} sudah ada result
           </>
         }
         help="No urut boleh dikosongkan (otomatis paling bawah). Baris baru tersimpan begitu kolom Matriks terisi."

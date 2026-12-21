@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
+import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
 import { MessageCircle } from 'lucide-react';
 import { DEFAULT_RO_INTERVAL_DAYS, RO_REMINDER_LEAD_DAYS, STATUS_RULES } from '@/lib/config';
 import { crmOptions, csOptions } from '@/lib/customerQuery';
-import { getView, memo } from '@/lib/dataset';
+import { memo } from '@/lib/dataset';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { addDays, inRange, readRange } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
@@ -39,12 +41,13 @@ export default function ReminderPage({ searchParams }: { searchParams: Promise<S
 }
 
 async function Reminder({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const cs = param(sp, 'cs');
   const crm = param(sp, 'crm');
   const win = param(sp, 'jendela');
-  const { ds, view } = await getView(produk);
+  const { ds, view } = await getScopedView(produk);
   // Rentang tanggal jatuh tempo RO; default mencakup semua yang jatuh tempo (sampai beberapa hari ke depan).
   const today = todayWib();
   const range = readRange(sp, { dari: addDays(today, -STATUS_RULES.pasifMaxDays), sampai: addDays(today, RO_REMINDER_LEAD_DAYS) });

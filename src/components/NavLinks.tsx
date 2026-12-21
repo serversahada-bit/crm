@@ -32,7 +32,9 @@ type NavItem = {
   label: string;
   icon: typeof LayoutDashboard;
   /** Sub menu, tampil di bawah menu induk saat halaman induk sedang dibuka. */
-  children?: { href: string; label: string; exact?: boolean }[];
+  children?: { href: string; label: string; exact?: boolean; admin?: boolean }[];
+  /** Hanya untuk Admin / SPV / Koordinator. */
+  admin?: boolean;
 };
 
 const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
@@ -105,13 +107,14 @@ const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
       icon: TrendingUp,
       children: [
         { href: '/pertumbuhan-tim', label: 'Laporan', exact: true },
-        { href: '/pertumbuhan-tim/target', label: 'Isi Target' },
+        { href: '/pertumbuhan-tim/target', label: 'Isi Target', admin: true },
       ],
     },
     {
       href: '/matriks',
       label: 'Matriks KPI',
       icon: Gauge,
+      admin: true,
       children: [
         { href: '/matriks', label: 'Isi Matriks', exact: true },
         { href: '/matriks/target', label: 'Target & Capaian' },
@@ -143,11 +146,12 @@ function isActive(pathname: string | null, href: string) {
 
 const closeNav = () => document.body.classList.remove('nav-open');
 
-export function NavLinks({ pathname, group = 'main' }: { pathname?: string | null; group?: NavGroup }) {
+export function NavLinks({ pathname, group = 'main', isAdmin = false }: { pathname?: string | null; group?: NavGroup; isAdmin?: boolean }) {
   const path = pathname ?? null;
   return (
     <ul className="nav-menu">
-      {NAV_GROUPS[group].map(({ href, label, icon: Icon, children }) => {
+      {NAV_GROUPS[group].filter((it) => isAdmin || !it.admin).map(({ href, label, icon: Icon, children: allChildren }) => {
+        const children = allChildren?.filter((c) => isAdmin || !c.admin);
         const active = isActive(path, href);
         const childActive = (c: { href: string; exact?: boolean }) => (c.exact ? path === c.href : isActive(path, c.href));
         return (
@@ -175,6 +179,6 @@ export function NavLinks({ pathname, group = 'main' }: { pathname?: string | nul
   );
 }
 
-export function ActiveNavLinks({ group = 'main' }: { group?: NavGroup }) {
-  return <NavLinks pathname={usePathname()} group={group} />;
+export function ActiveNavLinks({ group = 'main', isAdmin = false }: { group?: NavGroup; isAdmin?: boolean }) {
+  return <NavLinks pathname={usePathname()} group={group} isAdmin={isAdmin} />;
 }

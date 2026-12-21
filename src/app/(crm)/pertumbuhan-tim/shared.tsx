@@ -1,12 +1,14 @@
 import { Suspense } from 'react';
+import { getScope } from '@/lib/scope';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { Download, Megaphone, Package, Target, TrendingUp, Users } from 'lucide-react';
 import { getDataset } from '@/lib/dataset';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { param, SearchParams } from '@/lib/params';
-import { capaianPct, growthOf, growthReport, MonthCell, mtdGrowth, TEAM_TARGET_CS, teamGrowthOf } from '@/lib/pertumbuhanOtomatis';
+import { capaianPct, growthOf, growthReport, scopeGrowth, MonthCell, mtdGrowth, TEAM_TARGET_CS, teamGrowthOf } from '@/lib/pertumbuhanOtomatis';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { TeamTargetSheet } from '@/components/TargetForms';
 import { PageTabs } from '@/components/PageTabs';
@@ -66,7 +68,10 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
   const thisYear = +today.slice(0, 4);
   const tahunParam = Number(param(sp, 'tahun'));
   const tahun = Number.isInteger(tahunParam) && tahunParam >= 2023 && tahunParam <= thisYear ? tahunParam : thisYear;
-  const r = await growthReport(await getDataset(), tahun);
+  const growthAll = await growthReport(await getDataset(), tahun);
+  const scope = await getScope();
+  if (view === 'input' && !scope.all) redirect('/pertumbuhan-tim'); // isi target khusus admin
+  const r = scope.all ? growthAll : scopeGrowth(growthAll, scope.key); // CS: hanya baris dia
   const shown = Math.max(r.lastMonth, 1);
   const bulanParam = Number(param(sp, 'bulan'));
   const bulan = Number.isInteger(bulanParam) && bulanParam >= 1 && bulanParam <= shown ? bulanParam : shown;
@@ -101,7 +106,7 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
 
   return (
     <>
-      <PageTabs tabs={PERTUMBUHAN_TABS} active={view === 'input' ? '/pertumbuhan-tim/target' : '/pertumbuhan-tim'} query={`tahun=${tahun}&bulan=${bulan}`} />
+      {scope.all && <PageTabs tabs={PERTUMBUHAN_TABS} active={view === 'input' ? '/pertumbuhan-tim/target' : '/pertumbuhan-tim'} query={`tahun=${tahun}&bulan=${bulan}`} />}
       <Form action="" className="filter-bar">
         <label className="field">
           <span>Tahun</span>
@@ -138,7 +143,7 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
               ? 'belum diisi. Ketik target alamat & box tiap CS di tabel di bawah; capaiannya dihitung otomatis.'
               : 'belum diisi.'}
         </span>
-        {view !== 'input' && (
+        {view !== 'input' && scope.all && (
           <Link className="btn-ghost" href={`/pertumbuhan-tim/target?tahun=${tahun}&bulan=${bulan}`}>
             <Target size={15} /> Isi target
           </Link>

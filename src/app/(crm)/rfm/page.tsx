@@ -1,4 +1,6 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
+import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
@@ -6,7 +8,7 @@ import { FREQUENCY_SCORE, RECENCY_SCORE, RECENT_BUY_DAYS, START_DATE } from '@/l
 import { todayWib } from '@/lib/laporanOtomatis';
 import { readRange } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
-import { getView, periodeOf } from '@/lib/dataset';
+import { periodeOf } from '@/lib/dataset';
 import { DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { SEGMENT_BY_ID, SEGMENTS, segmentOf } from '@/lib/rfm';
@@ -29,13 +31,14 @@ export default function RfmPage({ searchParams }: { searchParams: Promise<Search
 }
 
 async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   // Rentang transaksi (dari-sampai); tautan lama ?periode=2025 dibaca sebagai tahun 2025. Default semua data.
   const today = todayWib();
   const legacyYear = /^\d{4}$/.test(param(sp, 'periode')) ? param(sp, 'periode') : '';
   const range = readRange(sp, legacyYear ? { dari: `${legacyYear}-01-01`, sampai: `${legacyYear}-12-31` } : { dari: START_DATE, sampai: today });
-  const { ds, view } = await getView(produk, periodeOf(range));
+  const { ds, view } = await getScopedView(produk, periodeOf(range));
   const periode = view.range ? (view.year ? String(view.year) : periodeOf(view.range)) : '';
   const periodeLabel = view.year ? `tahun ${view.year}` : view.range ? `${formatDate(view.range.dari)} - ${formatDate(view.range.sampai)}` : '';
   const cs = view.customers;
@@ -64,12 +67,13 @@ async function Rfm({ searchParams }: { searchParams: Promise<SearchParams> }) {
 
   return (
     <>
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <ProductSelect value={produk} />
-      </Form>
-      <RangeFilter path="/rfm" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['periode']} note="periode transaksi yang dinilai" />
+      <RangeFilter path="/rfm" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['periode']} note="periode transaksi yang dinilai">
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <ProductSelect value={produk} />
+        </Form>
+      </RangeFilter>
 
       {periode && (
         <div className="note">

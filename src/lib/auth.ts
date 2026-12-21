@@ -35,6 +35,13 @@ export async function requireUser(): Promise<CurrentUser> {
   return user;
 }
 
+/** Hanya Super Admin (mis. pengaturan mode input tabel); selain itu dialihkan ke dashboard. */
+export async function requireSuperAdmin(): Promise<CurrentUser> {
+  const user = await requireUser();
+  if (user.role !== 'superadmin') redirect('/');
+  return user;
+}
+
 export async function requireAdmin(): Promise<CurrentUser> {
   const user = await requireUser();
   if (!isAdminRole(user.role)) redirect('/');

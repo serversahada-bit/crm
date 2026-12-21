@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { currentOwnFilter } from '@/lib/scope';
 import { rangeQuery, readRange, thisMonth } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
@@ -35,29 +36,30 @@ async function Performa({ searchParams }: { searchParams: Promise<SearchParams> 
   const sp = await searchParams;
   const range = readRange(sp, thisMonth(todayWib()));
   const produk = REPORT_PRODUCTS.some((p) => p.code === param(sp, 'produk')) ? param(sp, 'produk') : '';
-  const r = await blastReport(await getDataset(), range, produk);
+  const r = await blastReport(await getDataset(), range, produk, await currentOwnFilter());
 
   return (
     <>
-      <RangeFilter path="/performa-blast" sp={sp} range={range} today={todayWib()} />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <label className="field">
-          <span>Produk</span>
-          <AutoSubmitSelect name="produk" defaultValue={produk}>
-            <option value="">Semua produk</option>
-            {REPORT_PRODUCTS.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <a className="btn-ghost filter-action" href={`/api/export/performa-blast?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
-          <Download size={15} /> Export Excel
-        </a>
-      </Form>
+      <RangeFilter path="/performa-blast" sp={sp} range={range} today={todayWib()}>
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <label className="field">
+            <span>Produk</span>
+            <AutoSubmitSelect name="produk" defaultValue={produk}>
+              <option value="">Semua produk</option>
+              {REPORT_PRODUCTS.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.label}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <a className="btn-ghost filter-action" href={`/api/export/performa-blast?${rangeQuery(range)}${produk ? `&produk=${produk}` : ''}`}>
+            <Download size={15} /> Export Excel
+          </a>
+        </Form>
+      </RangeFilter>
 
       {r.data === 0 && (
         <div className="note">

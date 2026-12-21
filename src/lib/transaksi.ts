@@ -16,6 +16,19 @@ export interface TransaksiFilter {
   dari: string; // "YYYY-MM-DD" atau ''
   sampai: string; // "YYYY-MM-DD" atau ''
   status: string; // '' | 'valid' | 'batal' | 'retur'
+  /** CS (bukan admin): hanya order yang dia layani (kunci nama CS) atau milik customer pegangannya (no. HP). */
+  own?: { key: string; phones: Set<string> } | null;
+}
+
+/** Id baris order customer pegangan CS (dibatasi supaya query tetap ringan). */
+function ownRowIds(ds: Dataset, phones: Set<string>): number[] {
+  const ids: number[] = [];
+  for (const phone of phones) {
+    const list = ds.rowIdsByPhone.get(phone);
+    if (list) ids.push(...list);
+    if (ids.length > 50_000) break;
+  }
+  return ids;
 }
 
 export function buildWhere(ds: Dataset, f: TransaksiFilter): { whereSql: string; args: unknown[] } {
@@ -44,6 +57,14 @@ export function buildWhere(ds: Dataset, f: TransaksiFilter): { whereSql: string;
     where.push(failedResi.length ? 'resi IN (?)' : 'FALSE');
     if (failedResi.length) args.push(failedResi);
   }
+  if (f.own) {
+    // Kata pertama nama CS (sama dengan csKey): "sherly", "Sherly_fr", "SHERLY:-" cocok dengan kunci "sherly".
+    const pattern = `^[^a-z]*${f.own.key}([^a-z]|$)`;
+    const ids = ownRowIds(ds, f.own.phones);
+    where.push(ids.length ? '(LOWER(cs) REGEXP ? OR id IN (?))' : 'LOWER(cs) REGEXP ?');
+    args.push(pattern);
+    if (ids.length) args.push(ids);
+  }
   if (f.q) {
     const q = f.q;
     const digits = q.replace(/\D/g, '');
@@ -68,7 +89,7 @@ export function buildWhere(ds: Dataset, f: TransaksiFilter): { whereSql: string;
  * di IN (...) lambat di MariaDB. null = pakai buildWhere biasa.
  */
 export function returRowIds(ds: Dataset, f: TransaksiFilter): number[] | null {
-  if (f.status !== 'retur' || f.q) return null;
+  if (f.status !== 'retur' || f.q || f.own) return null; // CS: pakai buildWhere (dengan batas datanya)
   return ds.failedRows
     .filter((r) => {
       const day = r.time.slice(0, 10);

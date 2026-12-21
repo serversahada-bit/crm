@@ -1,11 +1,13 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
+import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Download, MessageCircle, Search, X } from 'lucide-react';
 import { RECENT_BUY_DAYS, START_DATE } from '@/lib/config';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { RangeFilter } from '@/components/RangeFilter';
-import { dataYears, getView, periodeOf } from '@/lib/dataset';
+import { dataYears, periodeOf } from '@/lib/dataset';
 import { crmOptions, csOptions, filterCustomers, readCustomerFilters, SORTS } from '@/lib/customerQuery';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { listTeam } from '@/lib/pembagian';
@@ -53,10 +55,11 @@ export default function CustomersPage({ searchParams }: { searchParams: Promise<
 }
 
 async function CustomerTable({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const f = readCustomerFilters(sp);
-  const { ds, view } = await getView(produk, param(sp, 'periode'));
+  const { ds, view } = await getScopedView(produk, param(sp, 'periode'));
   const periode = view.range ? (view.year ? String(view.year) : periodeOf(view.range)) : '';
   const periodeLabel = view.year ? String(view.year) : view.range ? `${formatDate(view.range.dari)} - ${formatDate(view.range.sampai)}` : '';
   const years = dataYears(ds);
@@ -90,15 +93,15 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
 
   return (
     <>
-    <RangeFilter
-      path="/customers"
-      sp={sp}
-      range={f.dari ? { dari: f.dari, sampai: f.sampai } : { dari: START_DATE, sampai: todayWib() }}
-      today={todayWib()}
-      allFrom={START_DATE}
-      note={f.dari ? `customer dengan ${optLabel(DASAR_OPTIONS, f.dasar).toLowerCase()} di rentang ini` : 'semua customer'}
-    />
     <div className="table-card">
+      <RangeFilter
+        path="/customers"
+        sp={sp}
+        range={f.dari ? { dari: f.dari, sampai: f.sampai } : { dari: START_DATE, sampai: todayWib() }}
+        today={todayWib()}
+        allFrom={START_DATE}
+        note={f.dari ? `customer dengan ${optLabel(DASAR_OPTIONS, f.dasar).toLowerCase()} di rentang ini` : 'semua customer'}
+      />
       <Form key={formKey} action="" className="filter-bar boxed">
         {f.dari && <input type="hidden" name="dari" value={f.dari} />}
         {f.sampai && <input type="hidden" name="sampai" value={f.sampai} />}

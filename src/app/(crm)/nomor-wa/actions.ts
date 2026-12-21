@@ -2,7 +2,8 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { deleteNomorRow, findDay, insertNomor, listLatest, updateNomor, upsertRows } from '@/lib/nomorWa';
+import { csValue, getScope, NOT_OWN, ownRows, ownsRow } from '@/lib/scope';
+import { deleteNomorRow, findDay, insertNomor, listLatest, NOMOR_TABLE, updateNomor, upsertRows } from '@/lib/nomorWa';
 import { isNomorProduct, isNomorStatus, NomorInput, parseNomorSheet } from '@/lib/nomorWaForm';
 import { DATE_RE } from '@/lib/promoForm';
 import { normalizePhone } from '@/lib/responForm';
@@ -16,6 +17,8 @@ const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0,
 /** Simpan satu baris tabel status nomor: tambah (id null) atau ubah. */
 export async function saveNomorRow(id: number | null, v: Record<string, string>): Promise<{ id?: number; error?: string; nomor?: string }> {
   const me = await requireUser();
+  const scope = await getScope(); // CS: hanya barisnya sendiri, nama CS selalu namanya
+  if (id && !(await ownsRow(scope, NOMOR_TABLE, 'cs', id))) return { error: NOT_OWN };
   const tanggal = v.tanggal ?? '';
   if (!DATE_RE.test(tanggal) || tanggal < '2020-01-01' || tanggal > '2100-12-31') return { error: 'Tanggal wajib diisi.' };
   const nomor = normalizePhone(v.nomor ?? '');
@@ -25,7 +28,7 @@ export async function saveNomorRow(id: number | null, v: Record<string, string>)
   const input: NomorInput = {
     tanggal,
     nomor,
-    cs: clean(v.cs ?? '', 100).toUpperCase(),
+    cs: clean(csValue(scope, v.cs ?? ''), 100).toUpperCase(),
     status: v.status as NomorInput['status'],
     metode: clean(v.metode ?? '', 50),
     jenisData: clean(v.jenis ?? '', 100),
@@ -49,7 +52,7 @@ export async function saveNomorRow(id: number | null, v: Record<string, string>)
 
 export async function deleteNomorSheetRow(id: number): Promise<void> {
   await requireUser();
-  if (Number.isInteger(id) && id > 0) await deleteNomorRow(id);
+  if (Number.isInteger(id) && id > 0 && (await ownsRow(await getScope(), NOMOR_TABLE, 'cs', id))) await deleteNomorRow(id);
   refresh();
 }
 
@@ -60,7 +63,8 @@ export async function deleteNomorSheetRow(id: number): Promise<void> {
 export async function copyLatestToDay(tanggal: string): Promise<{ ok?: string; error?: string }> {
   const me = await requireUser();
   if (!DATE_RE.test(tanggal)) return { error: 'Tanggal tidak valid.' };
-  const [latest, day] = await Promise.all([listLatest(), findDay(tanggal)]);
+  const [allLatest, day, scope] = await Promise.all([listLatest(), findDay(tanggal), getScope()]);
+  const latest = ownRows(allLatest, scope, (r) => r.cs);
   const have = new Set(day.map((r) => r.nomor));
   const rows: NomorInput[] = latest
     .filter((r) => !have.has(r.nomor) && r.tanggal < tanggal && Date.parse(tanggal) - Date.parse(r.tanggal) <= 7 * 86_400_000)
@@ -75,7 +79,7 @@ export async function importNomorSheet(_prev: FormState, fd: FormData): Promise<
   const me = await requireUser();
   const year = Number(field(fd, 'tahun'));
   if (!Number.isInteger(year) || year < 2020 || year > 2100) return { error: 'Isi tahun data yang ditempel.' };
-  const cs = clean(field(fd, 'cs'), 100).toUpperCase();
+  const cs = clean(csValue(await getScope(), field(fd, 'cs')), 100).toUpperCase();
   if (!cs) return { error: 'Isi nama CS pemilik tab yang ditempel.' };
   const { rows, skipped } = parseNomorSheet(field(fd, 'data'), year, cs);
   if (!rows.length) return { error: 'Tidak ada baris yang terbaca. Copy kolom Tanggal sampai Produk dari sheet, lalu tempel di sini.' };

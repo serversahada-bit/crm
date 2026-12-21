@@ -229,7 +229,7 @@ export function ResponManager({
         title={
           <>
             <strong>Respon customer</strong>
-            {cs !== 'all' && ` · ${cs}`} · langsung ketik di tabel
+            {cs !== 'all' && ` · ${cs}`}
           </>
         }
         help={

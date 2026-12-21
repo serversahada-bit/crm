@@ -1,4 +1,6 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
+import { connection } from 'next/server';
 import { START_DATE } from '@/lib/config';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { readRange } from '@/lib/range';
@@ -6,7 +8,7 @@ import { RangeFilter } from '@/components/RangeFilter';
 import Form from 'next/form';
 import { CalendarRange, Hourglass, Repeat, ShoppingCart } from 'lucide-react';
 import { CohortRow, cohortSummary, sourceComparison } from '@/lib/cohort';
-import { getView, monthLabel } from '@/lib/dataset';
+import { monthLabel } from '@/lib/dataset';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER } from '@/lib/normalize';
 import { param, SearchParams } from '@/lib/params';
 import { AutoSubmitSelect } from '@/components/ShellControls';
@@ -37,6 +39,7 @@ function heat(ratio: number): string {
 }
 
 async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   // Rentang customer baru (order pertama); tautan lama ?tahun=2025 dibaca sebagai tahun itu. Default semua data.
@@ -48,7 +51,7 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
   const sumber = param(sp, 'sumber');
   const tampil = param(sp, 'tampil', 'persen');
   const metric = METRIC_OF[tampil] ?? null;
-  const { ds, view } = await getView(produk);
+  const { ds, view } = await getScopedView(produk);
 
   // Tahun & sumber berlaku untuk semua angka di halaman ini, bukan hanya tabel cohort. Hasilnya di-cache.
   const { cohort, life } = cohortSummary(ds, view, cohortRange, sumber);
@@ -59,33 +62,34 @@ async function Cohort({ searchParams }: { searchParams: Promise<SearchParams> })
 
   return (
     <>
-      <RangeFilter path="/cohort" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['tahun']} note="customer baru (order pertama) di rentang ini" />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <ProductSelect value={produk} />
-        <label className="field">
-          <span>Sumber customer</span>
-          <AutoSubmitSelect name="sumber" defaultValue={sumber}>
-            <option value="">Semua sumber</option>
-            {CUSTOMER_SOURCES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Tampilkan</span>
-          <AutoSubmitSelect name="tampil" defaultValue={tampil}>
-            <option value="persen">Persentase customer</option>
-            <option value="jumlah">Jumlah customer</option>
-            <option value="order">Jumlah order (closing)</option>
-            <option value="box">Box</option>
-            <option value="omset">Omset</option>
-          </AutoSubmitSelect>
-        </label>
-      </Form>
+      <RangeFilter path="/cohort" sp={sp} range={range} today={today} allFrom={START_DATE} drop={['tahun']} note="customer baru (order pertama) di rentang ini">
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <ProductSelect value={produk} />
+          <label className="field">
+            <span>Sumber customer</span>
+            <AutoSubmitSelect name="sumber" defaultValue={sumber}>
+              <option value="">Semua sumber</option>
+              {CUSTOMER_SOURCES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>Tampilkan</span>
+            <AutoSubmitSelect name="tampil" defaultValue={tampil}>
+              <option value="persen">Persentase customer</option>
+              <option value="jumlah">Jumlah customer</option>
+              <option value="order">Jumlah order (closing)</option>
+              <option value="box">Box</option>
+              <option value="omset">Omset</option>
+            </AutoSubmitSelect>
+          </label>
+        </Form>
+      </RangeFilter>
 
       <div className="stats-grid">
         <Kpi

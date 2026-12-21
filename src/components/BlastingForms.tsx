@@ -214,7 +214,7 @@ export function BlastingManager({
         title={
           <>
             <strong>Jadwal blasting</strong>
-            {cs !== 'all' && ` · ${cs}`} · langsung ketik di tabel
+            {cs !== 'all' && ` · ${cs}`}
           </>
         }
         footer={(rows) => {

@@ -4,14 +4,15 @@ import { refresh } from 'next/cache';
 import { requireAdmin, requireUser } from '@/lib/auth';
 import { isAdminRole } from '@/lib/roles';
 import { addTask, findTask, isPeriode, removeTask, setCheck, updateTask } from '@/lib/checklist';
-import { createAktivitas, deleteAktivitas, replaceImported, updateAktivitas } from '@/lib/aktivitas';
+import { AKTIVITAS_TABLE, createAktivitas, deleteAktivitas, replaceImported, updateAktivitas } from '@/lib/aktivitas';
+import { csValue, getScope, NOT_OWN, ownsRow } from '@/lib/scope';
 import { AktivitasInput, isAktivitasStatus, parseAktivitasSheet } from '@/lib/aktivitasForm';
 import { TIME_RE } from '@/lib/blastingForm';
 import { DATE_RE } from '@/lib/promoForm';
 import { field, FormState } from '@/lib/userForm';
 import { formatDate } from '@/utils/formatters';
 
-// Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
+// Admin / SPV / Koordinator boleh mengubah semua baris; CS hanya aktivitasnya sendiri dan nama selalu namanya.
 
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
 
@@ -52,9 +53,11 @@ export type GridRowInput = Partial<Record<'tanggal' | 'nama' | 'posisi' | 'aktiv
 /** Simpan satu baris dari tabel isian (seperti spreadsheet): tanpa id = baris baru, dengan id = ubah. */
 export async function saveAktivitasRow(row: GridRowInput): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
-  const input = readFields((name) => String(row[name as keyof GridRowInput] ?? '').trim());
-  if (typeof input === 'string') return { error: input };
+  const scope = await getScope();
   const id = Number(row.id);
+  if (Number.isInteger(id) && id > 0 && !(await ownsRow(scope, AKTIVITAS_TABLE, 'nama', id))) return { error: NOT_OWN };
+  const input = readFields((name) => (name === 'nama' ? csValue(scope, String(row.nama ?? '')) : String(row[name as keyof GridRowInput] ?? '')).trim());
+  if (typeof input === 'string') return { error: input };
   if (Number.isInteger(id) && id > 0) {
     if (!(await updateAktivitas(id, input, me.username))) return { error: 'Baris ini sudah dihapus orang lain.' };
     refresh();
@@ -68,12 +71,14 @@ export async function saveAktivitasRow(row: GridRowInput): Promise<{ id?: number
 export async function deleteAktivitasRow(id: number): Promise<void> {
   await requireUser();
   if (!Number.isInteger(id) || id <= 0) return;
+  if (!(await ownsRow(await getScope(), AKTIVITAS_TABLE, 'nama', id))) return;
   await deleteAktivitas(id);
   refresh();
 }
 
 export async function importAktivitasSheet(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  // Import mengganti data impor semua orang di tanggal itu, jadi khusus Admin / SPV / Koordinator.
+  const me = await requireAdmin();
   const tanggal = field(fd, 'tanggal');
   if (!validDate(tanggal)) return { error: 'Pilih tanggal untuk data yang ditempel.' };
   const { rows, skipped } = parseAktivitasSheet(field(fd, 'data'), tanggal);

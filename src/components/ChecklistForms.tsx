@@ -7,6 +7,8 @@ import { deleteTaskRow, saveTaskRow, toggleTaskAction } from '@/app/(crm)/aktivi
 import type { DailyTask, Periode } from '@/lib/checklist';
 import { splitSheetLine } from '@/lib/promoForm';
 import { Modal } from './Modal';
+import { InputModeToggle, useInputMode } from './InputMode';
+import { SheetGrid } from './SheetGrid';
 
 // Sama dengan PERIODES di lib/checklist.ts (file itu memakai database, jadi tidak diimpor ke komponen klien).
 const PERIODES: { value: Periode; label: string; hint: string }[] = [
@@ -300,6 +302,8 @@ export function ChecklistBoard({
   const saved = rows.filter((r) => r.id !== null);
   // Kolom sendiri paling kiri, sisanya urut nama.
   const allPeople = names.filter((n) => saved.some((r) => appliesTo(r, n))).sort((a, b) => Number(b === myName) - Number(a === myName));
+  const { mode } = useInputMode();
+  const editTasks = isAdmin && mode !== 'crud'; // mode Form: tugas diatur lewat tabel Daftar tugas rutin
   const people = only === 'all' ? allPeople : allPeople.filter((n) => n === only);
   const stat = (nama: string) => {
     const mine = saved.filter((r) => appliesTo(r, nama));
@@ -317,11 +321,12 @@ export function ChecklistBoard({
           <p>
             Centang tugas yang sudah dikerjakan di kolom nama masing-masing, jam centang tercatat otomatis. Tugas pekanan cukup sekali seminggu
             ({periodLabels.pekanan}), bulanan sekali sebulan ({periodLabels.bulanan}).
-            {isAdmin && ' Admin bisa langsung mengetik, mengubah, dan menghapus tugas di tabel.'}
+            {editTasks && ' Admin bisa langsung mengetik, mengubah, dan menghapus tugas di tabel.'}
           </p>
         </div>
         <div className="checklist-tools">
-          {isAdmin && (
+          {isAdmin && <InputModeToggle />}
+          {editTasks && (
             <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
               {errors ? (
                 <>
@@ -356,13 +361,13 @@ export function ChecklistBoard({
         <div className="empty">Belum ada tugas rutin untuk Anda. Minta SPV / admin mengisi daftar tugas.</div>
       ) : (
         <div className="table-wrapper checklist-wrapper">
-          <table className="sheet-grid checklist-grid" style={{ minWidth: `${(isAdmin ? 600 : 420) + people.length * 96}px` }}>
+          <table className="sheet-grid checklist-grid" style={{ minWidth: `${(editTasks ? 600 : 420) + people.length * 96}px` }}>
             <thead>
               <tr>
                 <th className="col-no sticky-1">#</th>
                 <th className="col-tugas sticky-2">Tugas</th>
                 <th className="col-periode">Periode</th>
-                {isAdmin && <th className="col-untuk">Untuk</th>}
+                {editTasks && <th className="col-untuk">Untuk</th>}
                 {people.map((n) => {
                   const s = stat(n);
                   return (
@@ -374,11 +379,11 @@ export function ChecklistBoard({
                     </th>
                   );
                 })}
-                {isAdmin && <th className="col-aksi" aria-label="Aksi" />}
+                {editTasks && <th className="col-aksi" aria-label="Aksi" />}
               </tr>
             </thead>
             <tbody ref={gridRef}>
-              {rows.map((row, rowIdx) => {
+              {(editTasks ? rows : rows.filter((r) => r.id !== null)).map((row, rowIdx) => {
                 const blank = isBlank(row);
                 return (
                   <tr
@@ -399,7 +404,7 @@ export function ChecklistBoard({
                       )}
                     </td>
                     <td className="col-tugas sticky-2">
-                      {isAdmin ? (
+                      {editTasks ? (
                         <textarea
                           className="sheet-cell"
                           rows={1}
@@ -423,7 +428,7 @@ export function ChecklistBoard({
                       )}
                     </td>
                     <td className="col-periode">
-                      {isAdmin ? (
+                      {editTasks ? (
                         <select
                           className={`sheet-cell sheet-periode periode-${row.periode}`}
                           aria-label={`Periode baris ${rowIdx + 1}`}
@@ -443,7 +448,7 @@ export function ChecklistBoard({
                         <div className={`sheet-text sheet-periode periode-${row.periode}`}>{PERIODES.find((p) => p.value === row.periode)?.label}</div>
                       )}
                     </td>
-                    {isAdmin && (
+                    {editTasks && (
                       <td className="col-untuk">
                         <button
                           type="button"
@@ -468,7 +473,7 @@ export function ChecklistBoard({
                         </td>
                       );
                     })}
-                    {isAdmin && (
+                    {editTasks && (
                       <td className="col-aksi">
                         {!blank && (
                           <button type="button" className="icon-link danger" title="Hapus tugas" aria-label={`Hapus tugas baris ${rowIdx + 1}`} tabIndex={-1} onClick={() => void remove(row)}>
@@ -498,7 +503,7 @@ export function ChecklistBoard({
       )}
       <p className="sheet-help muted-small">
         Sel abu-abu = bukan tugas orang itu. CS hanya bisa mencentang kolomnya sendiri.
-        {isAdmin && (
+        {editTasks && (
           <>
             {' '}
             Tugas baru: ketik di baris kosong paling bawah, tersimpan otomatis. Klik sel <strong>Untuk</strong> untuk memilih orangnya. Bisa juga copy
@@ -508,7 +513,28 @@ export function ChecklistBoard({
         )}
       </p>
 
-      {isAdmin && (
+      {isAdmin && !editTasks && (
+        <SheetGrid
+          name="tugas-rutin"
+          mode="crud"
+          itemLabel="tugas"
+          records={sortTasks(tasks).map((t) => ({ id: t.id, values: { tugas: t.tugas, periode: t.periode, untuk: t.untuk.join(',') } }))}
+          columns={[
+            { key: 'tugas', label: 'Tugas', width: 340, kind: 'area', bold: true, max: 300, sticky: true },
+            { key: 'periode', label: 'Periode', width: 110, kind: 'select', options: PERIODES.map((p) => ({ value: p.value, label: p.label })) },
+            { key: 'untuk', label: 'Untuk', width: 320, kind: 'multi', options: names.map((n) => ({ value: n, label: n })), emptyText: 'Semua orang' },
+          ]}
+          defaults={{ tugas: '', periode: 'harian', untuk: '' }}
+          required={['tugas']}
+          save={async (id, v) => saveTaskRow({ id, tugas: v.tugas, periode: v.periode, untuk: v.untuk.split(',').filter(Boolean) })}
+          remove={deleteTaskRow}
+          deleteLabel={(v) => `tugas "${v.tugas}"? Centang di hari-hari sebelumnya tetap tersimpan`}
+          title={<strong>Daftar tugas rutin</strong>}
+          help="Untuk: kosongkan semua centang = semua orang, atau centang orang tertentu."
+        />
+      )}
+
+      {editTasks && (
         <Modal open={!!picking} onClose={() => setPickFor(null)} title="Tugas ini untuk siapa?">
           {picking && (
             <UntukPicker

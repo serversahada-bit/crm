@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { SearchParams } from '@/lib/params';
 import { listRange } from '@/lib/blasting';
+import { getScope, ownRows } from '@/lib/scope';
 import { BlastHistory } from '@/components/BlastHistory';
 import { LoadingBlock, PageHeader } from '@/components/ui';
 import { addDays, readRange } from '@/lib/range';
@@ -26,7 +27,7 @@ async function Riwayat({ searchParams }: { searchParams: Promise<SearchParams> }
   const sp = await searchParams;
   const today = todayWib();
   const range = readRange(sp, { dari: addDays(today, -(HISTORY_DAYS - 1)), sampai: today });
-  const history = await listRange(range.dari, range.sampai);
+  const history = ownRows(await listRange(range.dari, range.sampai), await getScope(), (r) => r.cs);
   const days = Math.round((Date.parse(range.sampai) - Date.parse(range.dari)) / 86_400_000) + 1;
   return (
     <>

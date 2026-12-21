@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, Check, CheckCheck, Download, MessageCircle, Package, Percent, Target, Users } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth';
 import { getView, toDay } from '@/lib/dataset';
+import { getScope, scopeCampaign } from '@/lib/scope';
 import { campaignProgress, campaignStatus, findCampaign, isBoughtBefore, loadMembers, MemberResult } from '@/lib/kampanye';
 import { CHANNEL_CRM, PRODUCT_FILTERS, PRODUCT_LABEL, titleCase, waLink } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
@@ -63,7 +64,7 @@ async function KampanyeDetail({ params, searchParams }: { params: Promise<{ id: 
   const { ds } = await getView(campaign.produk);
   const isAdmin = isAdminRole((await getCurrentUser())?.role);
   const status = campaignStatus(ds, campaign);
-  const progress = campaignProgress(ds, campaign, await loadMembers(campaign.id));
+  const progress = campaignProgress(ds, ...scopeCampaign(await getScope(), campaign, await loadMembers(campaign.id))); // CS: pegangannya saja
   const closed = progress.members.filter((m) => m.closingDate);
   const segment = SEGMENT_BY_ID[campaign.segment];
   const productLabel = PRODUCT_FILTERS.find((p) => p.value === campaign.produk)?.label ?? campaign.produk;

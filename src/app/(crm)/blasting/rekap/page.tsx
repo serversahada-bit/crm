@@ -3,6 +3,7 @@ import { CheckCheck, Database, Megaphone, Percent } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { SearchParams } from '@/lib/params';
 import { listRange } from '@/lib/blasting';
+import { getScope, ownRows } from '@/lib/scope';
 import { rangeQuery } from '@/lib/range';
 import { deliveryRate, sumBlast } from '@/lib/blastingForm';
 import { Kpi, LoadingBlock, PageHeader } from '@/components/ui';
@@ -25,7 +26,7 @@ async function Rekap({ searchParams }: { searchParams: Promise<SearchParams> }) 
   await requireUser();
   const sp = await searchParams;
   const range = readBlastRange(sp);
-  const records = await listRange(range.dari, range.sampai);
+  const records = ownRows(await listRange(range.dari, range.sampai), await getScope(), (r) => r.cs);
   const total = sumBlast(records);
   const rate = deliveryRate(total);
   const csCount = new Set(records.map((r) => r.cs)).size;

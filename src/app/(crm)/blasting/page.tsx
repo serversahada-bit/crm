@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { SearchParams } from '@/lib/params';
 import { listRange, listSuggestions } from '@/lib/blasting';
+import { getScope, ownRows } from '@/lib/scope';
 import { rangeQuery } from '@/lib/range';
 import { LoadingBlock, PageHeader } from '@/components/ui';
 import { BlastingManager } from '@/components/BlastingForms';
@@ -23,7 +24,9 @@ async function IsiBlast({ searchParams }: { searchParams: Promise<SearchParams> 
   const sp = await searchParams;
   const range = readBlastRange(sp);
   const today = todayWib();
-  const [records, suggestions] = await Promise.all([listRange(range.dari, range.sampai), listSuggestions()]);
+  const [all, allSuggestions, scope] = await Promise.all([listRange(range.dari, range.sampai), listSuggestions(), getScope()]);
+  const records = ownRows(all, scope, (r) => r.cs); // CS: hanya jadwal blasting miliknya
+  const suggestions = scope.all ? allSuggestions : { ...allSuggestions, cs: [scope.name.toUpperCase()] };
   // Tanggal baris baru: hari ini bila masuk rentang, selain itu awal rentang.
   const defaultTanggal = today >= range.dari && today <= range.sampai ? today : range.dari;
   return (

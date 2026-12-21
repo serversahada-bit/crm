@@ -2,14 +2,15 @@
 
 import { refresh } from 'next/cache';
 import { requireUser } from '@/lib/auth';
-import { createRespon, deleteRespon, ResponInput, updateRespon, getAksi } from '@/lib/respon';
+import { createRespon, deleteRespon, getAksi, RESPON_TABLE, ResponInput, updateRespon } from '@/lib/respon';
 import { isChatCategory, isResponProduct, normalizePhone } from '@/lib/responForm';
 import { DATE_RE } from '@/lib/promoForm';
 import { field } from '@/lib/userForm';
 import { toFormData } from '@/lib/sheetCells';
 import { isAdminRole } from '@/lib/roles';
+import { csValue, getScope, NOT_OWN, ownsRow } from '@/lib/scope';
 
-// Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
+// Admin / SPV / Koordinator boleh mengubah semua baris; CS hanya barisnya sendiri dan nama CS selalu namanya.
 
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
 
@@ -46,7 +47,9 @@ function readInput(fd: FormData): ResponInput | string {
 /** Simpan satu baris tabel monitoring respon: tambah (id null) atau ubah. Isian memakai nama field form lama. */
 export async function saveResponRow(id: number | null, values: Record<string, string>): Promise<{ id?: number; error?: string; nomor?: string }> {
   const me = await requireUser();
-  const input = readInput(toFormData(values));
+  const scope = await getScope();
+  if (id && !(await ownsRow(scope, RESPON_TABLE, 'cs', id))) return { error: NOT_OWN };
+  const input = readInput(toFormData({ ...values, cs: csValue(scope, values.cs ?? '') }));
   if (typeof input === 'string') return { error: input };
   // Rekomendasi aksi diisi koor / SPV (admin); isian CS untuk kolom ini diabaikan dan nilai lama dipertahankan.
   if (!isAdminRole(me.role)) input.aksi = id ? await getAksi(id) : '';
@@ -62,6 +65,6 @@ export async function saveResponRow(id: number | null, values: Record<string, st
 
 export async function deleteResponRow(id: number): Promise<void> {
   await requireUser();
-  if (Number.isInteger(id) && id > 0) await deleteRespon(id);
+  if (Number.isInteger(id) && id > 0 && (await ownsRow(await getScope(), RESPON_TABLE, 'cs', id))) await deleteRespon(id);
   refresh();
 }

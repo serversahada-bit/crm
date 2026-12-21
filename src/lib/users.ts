@@ -1,5 +1,5 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
-import { pool } from './db';
+import { ensureColumns, pool } from './db';
 
 /** Nama tabel akun login CRM di database dataslu. */
 export const USER_TABLE = 'login_crm';
@@ -18,12 +18,50 @@ export interface UserRecord {
   aktif: boolean;
   lastLogin: string | null;
   createdAt: string;
+  karyawan: Karyawan;
 }
 
-const tableReady = globalThis as unknown as { loginTable?: Promise<void> };
+/** Data karyawan (dari HR) yang ditampilkan di menu Pengguna. Semua opsional. */
+export interface Karyawan {
+  nip: string;
+  email: string;
+  organisasi: string; // mis. Marketing
+  posisi: string; // mis. CRM
+  jabatan: string; // mis. Staff CRM
+  pangkat: string; // mis. Staff / Koordinator / SPV
+  statusKerja: string; // mis. Kontrak / Tetap
+  tglMasuk: string; // "YYYY-MM-DD" atau ''
+}
+
+export const emptyKaryawan = (): Karyawan => ({ nip: '', email: '', organisasi: '', posisi: '', jabatan: '', pangkat: '', statusKerja: '', tglMasuk: '' });
+
+/** Kolom data karyawan di tabel akun (ditambahkan belakangan). */
+const KARYAWAN_COLUMNS = {
+  nip: 'VARCHAR(30) NULL',
+  email: 'VARCHAR(150) NULL',
+  organisasi: 'VARCHAR(100) NULL',
+  posisi: 'VARCHAR(100) NULL',
+  jabatan: 'VARCHAR(100) NULL',
+  pangkat: 'VARCHAR(50) NULL',
+  status_kerja: "VARCHAR(30) NULL COMMENT 'Kontrak / Tetap / ...'",
+  tgl_masuk: 'DATE NULL',
+};
+
+const tableReady = globalThis as unknown as { loginTable?: Promise<void>; loginKaryawan?: Promise<void> };
+
+/** Tabel akun + kolom data karyawan. */
+function ensureTable(): Promise<void> {
+  tableReady.loginKaryawan ??= ensureBaseTable()
+    .then(() => ensureColumns(USER_TABLE, KARYAWAN_COLUMNS))
+    .catch((err) => {
+      tableReady.loginKaryawan = undefined;
+      throw err;
+    });
+  return tableReady.loginKaryawan;
+}
 
 /** Tabel akun CRM di database dataslu, dibuat otomatis jika belum ada. */
-function ensureTable(): Promise<void> {
+function ensureBaseTable(): Promise<void> {
   tableReady.loginTable ??= pool
     .query(
       `CREATE TABLE IF NOT EXISTS ${USER_TABLE} (
@@ -65,7 +103,26 @@ function toUser(row: RowDataPacket): UserRecord {
     aktif: row.aktif === 1,
     lastLogin: row.last_login,
     createdAt: row.created_at,
+    karyawan: {
+      nip: row.nip ?? '',
+      email: row.email ?? '',
+      organisasi: row.organisasi ?? '',
+      posisi: row.posisi ?? '',
+      jabatan: row.jabatan ?? '',
+      pangkat: row.pangkat ?? '',
+      statusKerja: row.status_kerja ?? '',
+      tglMasuk: row.tgl_masuk ? String(row.tgl_masuk).slice(0, 10) : '',
+    },
   };
+}
+
+const karyawanArgs = (k: Karyawan) => [k.nip || null, k.email || null, k.organisasi || null, k.posisi || null, k.jabatan || null, k.pangkat || null, k.statusKerja || null, k.tglMasuk || null];
+const KARYAWAN_SET = 'nip = ?, email = ?, organisasi = ?, posisi = ?, jabatan = ?, pangkat = ?, status_kerja = ?, tgl_masuk = ?';
+
+/** Simpan data karyawan satu akun. */
+export async function updateKaryawan(id: number, k: Karyawan) {
+  await ensureTable();
+  await pool.query(`UPDATE ${USER_TABLE} SET ${KARYAWAN_SET} WHERE id = ?`, [...karyawanArgs(k), id]);
 }
 
 export async function countUsers(): Promise<number> {

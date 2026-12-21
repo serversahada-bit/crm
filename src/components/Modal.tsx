@@ -3,7 +3,10 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
-/** Popup memakai <dialog> bawaan browser: Esc dan klik di luar kotak menutupnya. */
+/**
+ * Popup memakai <dialog> bawaan browser. Hanya tertutup lewat tombol X / Batal / Esc; klik di luar kotak
+ * sengaja tidak menutupnya supaya isian yang belum disimpan tidak hilang karena salah klik.
+ */
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -13,13 +16,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
-    <dialog
-      ref={ref}
-      className="modal"
-      onClose={onClose}
-      // klik di luar kotak (area backdrop) menutup popup
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <dialog ref={ref} className="modal" onClose={onClose}>
       <div className="modal-head">
         <h3>{title}</h3>
         <button type="button" className="icon-link" onClick={onClose} aria-label="Tutup">

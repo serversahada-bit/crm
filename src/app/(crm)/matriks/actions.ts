@@ -1,20 +1,20 @@
 'use server';
 
 import { refresh } from 'next/cache';
-import { requireUser } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
 import { copyMonth, createOneMatriks, deleteMatriks, nextUrutan, previousMonthWith, replaceDivisi, updateMatriks } from '@/lib/matriks';
 import { divisiLabel, isDivisi, parseMatriksSheet, matriksTextFromRows } from '@/lib/matriksForm';
 import { readUploadRows } from '@/lib/xlsxRead';
 import { field, FormState } from '@/lib/userForm';
 
-// Sementara semua user yang login boleh menambah, mengubah, dan menghapus; pembatasan per role menyusul.
+// Matriks KPI tim hanya diisi Admin / SPV / Koordinator.
 
 const clean = (s: string, max: number) => s.replace(/[ \t]+/g, ' ').trim().slice(0, max);
 const BULAN_RE = /^\d{4}-\d{2}$/;
 
 /** Simpan satu baris tabel matriks: tambah (id null) atau ubah. No urut kosong = paling bawah. */
 export async function saveMatriksRow(id: number | null, v: Record<string, string>): Promise<{ id?: number; error?: string; urutan?: number }> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const bulan = v.bulan ?? '';
   if (!BULAN_RE.test(bulan)) return { error: 'Bulan tidak valid.' };
   const divisi = v.divisi ?? '';
@@ -44,14 +44,14 @@ export async function saveMatriksRow(id: number | null, v: Record<string, string
 }
 
 export async function deleteMatriksRow(id: number): Promise<void> {
-  await requireUser();
+  await requireAdmin();
   if (Number.isInteger(id) && id > 0) await deleteMatriks(id);
   refresh();
 }
 
 /** Salin poin matriks & norm dari bulan terakhir yang ada datanya ke bulan ini (hanya bila bulan ini masih kosong). */
 export async function copyMatriksAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const bulan = field(fd, 'bulan');
   const divisi = field(fd, 'divisi');
   if (!BULAN_RE.test(bulan) || !isDivisi(divisi)) return { error: 'Bulan / divisi tidak valid.' };
@@ -63,7 +63,7 @@ export async function copyMatriksAction(_prev: FormState, fd: FormData): Promise
 }
 
 export async function importMatriksSheet(_prev: FormState, fd: FormData): Promise<FormState> {
-  const me = await requireUser();
+  const me = await requireAdmin();
   const bulan = field(fd, 'bulan');
   const divisi = field(fd, 'divisi');
   if (!BULAN_RE.test(bulan) || !isDivisi(divisi)) return { error: 'Pilih bulan dan divisi.' };

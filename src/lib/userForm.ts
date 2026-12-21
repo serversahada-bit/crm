@@ -1,5 +1,6 @@
 import { PASSWORD_MIN_LENGTH } from './password';
 import type { Role } from './roles';
+import type { Karyawan } from './users';
 
 /** Hasil server action form: pesan error atau sukses yang ditampilkan di form. */
 export type FormState = { error?: string; ok?: string } | undefined;
@@ -36,3 +37,19 @@ export function safeNext(raw: string): string {
 }
 
 export const DB_ERROR = 'Database tidak bisa diakses. Pastikan MySQL menyala dan pengaturan DB_* di .env.local / Environment Variables server benar.';
+
+/** Data karyawan dari form Pengguna. */
+export function readKaryawan(fd: FormData): Karyawan {
+  const clip = (name: string, max: number) => field(fd, name).replace(/\s+/g, ' ').slice(0, max);
+  const tgl = field(fd, 'tgl_masuk');
+  return {
+    nip: clip('nip', 30),
+    email: clip('email', 150).toLowerCase(),
+    organisasi: clip('organisasi', 100),
+    posisi: clip('posisi', 100),
+    jabatan: clip('jabatan', 100),
+    pangkat: clip('pangkat', 50),
+    statusKerja: clip('status_kerja', 30),
+    tglMasuk: /^\d{4}-\d{2}-\d{2}$/.test(tgl) ? tgl : '',
+  };
+}

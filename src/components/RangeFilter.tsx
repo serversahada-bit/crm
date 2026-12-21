@@ -1,13 +1,13 @@
 import Form from 'next/form';
 import Link from 'next/link';
-import { CalendarRange } from 'lucide-react';
 import type { SearchParams } from '@/lib/params';
 import { DateRange, rangePresets } from '@/lib/range';
 import { formatDate } from '@/utils/formatters';
+import { RangePresetSelect } from './RangePresetSelect';
 
 /**
- * Filter "dari tanggal - sampai tanggal" + pilihan cepat, dipakai semua halaman. Parameter lain di URL ikut dipertahankan
- * (kecuali `drop`, mis. halaman / bulan lama). Export di halaman mengikuti rentang yang sama.
+ * Baris filter ringkas (satu kartu, satu baris): Periode cepat, Dari, Sampai, Terapkan, lalu filter lain halaman (children)
+ * dan Reset. Parameter lain di URL ikut dipertahankan (kecuali `drop`). Export di halaman mengikuti rentang yang sama.
  */
 export function RangeFilter({
   path,
@@ -17,6 +17,7 @@ export function RangeFilter({
   drop = [],
   note,
   allFrom,
+  children,
 }: {
   path: string;
   sp: SearchParams;
@@ -25,6 +26,7 @@ export function RangeFilter({
   drop?: string[];
   note?: React.ReactNode;
   allFrom?: string; // bila diisi, ada pilihan cepat "Semua data" (allFrom s.d. hari ini)
+  children?: React.ReactNode; // filter lain halaman (produk, CS, dst.), tampil di baris yang sama
 }) {
   const skip = new Set(['dari', 'sampai', 'bulan', 'page', ...drop]);
   const keep = Object.entries(sp).flatMap(([k, v]) => (skip.has(k) || v === undefined ? [] : (Array.isArray(v) ? v : [v]).map((x) => [k, x] as const)));
@@ -34,36 +36,35 @@ export function RangeFilter({
     q.set('sampai', sampai);
     return `${path}?${q.toString()}`;
   };
+  const presets = [...(allFrom ? [{ label: 'Semua data', dari: allFrom, sampai: today }] : []), ...rangePresets(today)];
+  const active = presets.find((p) => p.dari === range.dari && p.sampai === range.sampai);
+  const title = `${formatDate(range.dari)} - ${formatDate(range.sampai)}${typeof note === 'string' ? ` · ${note}` : ''}`;
   return (
-    <div className="range-filter">
+    <div className="range-filter" title={title}>
       <Form action={path} className="range-form">
         {keep.map(([k, v], i) => (
           <input key={`${k}-${i}`} type="hidden" name={k} value={v} />
         ))}
-        <CalendarRange size={16} className="range-icon" aria-hidden />
-        <label className="field">
+        <label className="field range-preset">
+          <span>Periode</span>
+          <RangePresetSelect options={presets.map((p) => ({ label: p.label, href: href(p.dari, p.sampai) }))} value={active ? href(active.dari, active.sampai) : ''} />
+        </label>
+        <label className="field range-date">
           <span>Dari tanggal</span>
           <input className="input-text" type="date" name="dari" defaultValue={range.dari} key={`d${range.dari}`} required />
         </label>
-        <label className="field">
+        <label className="field range-date">
           <span>Sampai tanggal</span>
           <input className="input-text" type="date" name="sampai" defaultValue={range.sampai} key={`s${range.sampai}`} required />
         </label>
-        <button type="submit" className="btn-primary-gradient">
+        <button type="submit" className="btn-apply">
           Terapkan
         </button>
       </Form>
-      <div className="range-presets">
-        {[...(allFrom ? [{ label: 'Semua data', dari: allFrom, sampai: today }] : []), ...rangePresets(today)].map((p) => (
-          <Link key={p.label} className={`range-chip${p.dari === range.dari && p.sampai === range.sampai ? ' active' : ''}`} href={href(p.dari, p.sampai)}>
-            {p.label}
-          </Link>
-        ))}
-        <span className="muted-small range-label">
-          {formatDate(range.dari)} - {formatDate(range.sampai)}
-          {note ? <> · {note}</> : null}
-        </span>
-      </div>
+      {children && <div className="range-extra">{children}</div>}
+      <Link className="range-reset" href={path} title="Kembalikan semua filter ke awal">
+        Reset
+      </Link>
     </div>
   );
 }

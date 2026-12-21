@@ -13,6 +13,7 @@ import { listUsers } from '@/lib/users';
 import { ChecklistBoard, PersonSheet } from '@/components/ChecklistForms';
 import { param, SearchParams } from '@/lib/params';
 import { listPeople, listRange } from '@/lib/aktivitas';
+import { getScope, ownRows } from '@/lib/scope';
 import { DATE_RE } from '@/lib/promoForm';
 import { Kpi, LoadingBlock, PageHeader } from '@/components/ui';
 import { AktivitasManager } from '@/components/AktivitasForms';
@@ -80,14 +81,18 @@ async function Aktivitas({ searchParams, view }: { searchParams: Promise<SearchP
   // Rekap memakai rentang dari-sampai (default hari ini); Lembar Kerja & Isi Aktivitas per hari.
   const range = view === 'rekap' ? readRange(sp, { dari: tanggal, sampai: tanggal }) : { dari: tanggal, sampai: tanggal };
   const exportRange = view === 'rekap' ? range : thisMonth(tanggal);
-  const [records, people, tasks, checks, team, users] = await Promise.all([
+  const [allRecords, allPeople, tasks, checks, team, users, scope] = await Promise.all([
     listRange(range.dari, range.sampai),
     listPeople(),
     listTasks(),
     listChecks(tanggal),
     listTeam(),
     listUsers(),
+    getScope(),
   ]);
+  // CS hanya melihat aktivitas & lembar kerjanya sendiri.
+  const records = ownRows(allRecords, scope, (r) => r.nama);
+  const people = ownRows(allPeople, scope, (p) => p.nama);
 
   // Lembar kerja: semua orang yang dikenal (tim CRM, nama CS di akun login, pengisi daily activity, tugas khusus).
   const myName = (me.namaCs ?? '').toUpperCase();
@@ -100,7 +105,9 @@ async function Aktivitas({ searchParams, view }: { searchParams: Promise<SearchP
         ...tasks.flatMap((t) => t.untuk),
       ].map((n) => n.toUpperCase()),
     ),
-  ].sort();
+  ]
+    .filter((n) => scope.all || n === myName)
+    .sort();
   const sheets: PersonSheet[] = names
     .map((nama) => ({
       nama,

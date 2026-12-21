@@ -1,8 +1,10 @@
 import { Suspense } from 'react';
+import { getScopedView } from '@/lib/scope';
+import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
 import { Building2, MapPin, Search, Users, Wallet } from 'lucide-react';
-import { getView, periodeOf } from '@/lib/dataset';
+import { periodeOf } from '@/lib/dataset';
 import { START_DATE } from '@/lib/config';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { readRange } from '@/lib/range';
@@ -39,6 +41,7 @@ const SORTS: { value: string; label: string; key: (s: CityStat) => number }[] = 
 ];
 
 async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   const q = param(sp, 'q').trim().toLowerCase();
@@ -47,7 +50,7 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
   // Rentang order: customer & omzet dihitung dari order di rentang ini saja. Default semua data.
   const today = todayWib();
   const range = readRange(sp, { dari: START_DATE, sampai: today });
-  const { view } = await getView(produk, periodeOf(range));
+  const { view } = await getScopedView(produk, periodeOf(range));
 
   const channels = acquisitionChannels(view);
   const channelParam = param(sp, 'channel');
@@ -70,54 +73,55 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
 
   return (
     <>
-      <RangeFilter path="/kota" sp={sp} range={range} today={today} allFrom={START_DATE} note="customer yang order di rentang ini" />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <ProductSelect value={produk} />
-        <label className="field">
-          <span>Channel akuisisi</span>
-          <AutoSubmitSelect name="channel" defaultValue={channel}>
-            <option value="">Semua channel</option>
-            {channels.map(([c, n]) => (
-              <option key={c} value={c}>
-                {c} ({formatNumber(n)})
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field grow">
-          <span>Cari kota</span>
-          <div className="input-icon">
-            <Search size={15} />
-            <input className="input-text" name="q" defaultValue={param(sp, 'q')} placeholder="mis. Bekasi, Semarang..." />
-          </div>
-        </label>
-        <label className="field">
-          <span>Provinsi</span>
-          <AutoSubmitSelect name="provinsi" defaultValue={provinsi}>
-            <option value="">Semua provinsi</option>
-            {provinces.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Urutkan</span>
-          <AutoSubmitSelect name="urut" defaultValue={urut.value}>
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <button type="submit" className="btn-primary-gradient">
-          Terapkan
-        </button>
-      </Form>
+      <RangeFilter path="/kota" sp={sp} range={range} today={today} allFrom={START_DATE} note="customer yang order di rentang ini">
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <ProductSelect value={produk} />
+          <label className="field">
+            <span>Channel akuisisi</span>
+            <AutoSubmitSelect name="channel" defaultValue={channel}>
+              <option value="">Semua channel</option>
+              {channels.map(([c, n]) => (
+                <option key={c} value={c}>
+                  {c} ({formatNumber(n)})
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <label className="field grow">
+            <span>Cari kota</span>
+            <div className="input-icon">
+              <Search size={15} />
+              <input className="input-text" name="q" defaultValue={param(sp, 'q')} placeholder="mis. Bekasi, Semarang..." />
+            </div>
+          </label>
+          <label className="field">
+            <span>Provinsi</span>
+            <AutoSubmitSelect name="provinsi" defaultValue={provinsi}>
+              <option value="">Semua provinsi</option>
+              {provinces.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>Urutkan</span>
+            <AutoSubmitSelect name="urut" defaultValue={urut.value}>
+              {SORTS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <button type="submit" className="btn-primary-gradient">
+            Terapkan
+          </button>
+        </Form>
+      </RangeFilter>
 
       <div className="stats-grid">
         <Kpi label="Kota" value={formatNumber(all.length)} hint={`${scope} yang alamatnya tercatat`} icon={Building2} />

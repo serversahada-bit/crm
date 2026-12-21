@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import { getScopedView } from '@/lib/scope';
 import { getView } from '@/lib/dataset';
 import { filterCustomers, readCustomerFilters } from '@/lib/customerQuery';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
@@ -38,7 +39,7 @@ const COLUMNS: XlsxColumn[] = [
 export async function GET(request: NextRequest) {
   const sp = Object.fromEntries(request.nextUrl.searchParams);
   const produk = sp.produk || DEFAULT_PRODUCT_FILTER;
-  const { view } = await getView(produk, sp.periode ?? '');
+  const { view } = await getScopedView(produk, sp.periode ?? '');
   // Produk yang pernah dibeli dihitung dari semua order, bukan hanya produk yang sedang difilter.
   const all = (await getView('all')).view;
   // Order terakhir dari semua produk & semua tahun: segmen RFM per produk / per tahun bisa berisi customer

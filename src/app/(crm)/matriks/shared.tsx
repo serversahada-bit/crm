@@ -7,7 +7,7 @@ import { CalendarDays, CheckCheck, ClipboardList, Hourglass, PenLine, Target } f
 import { PageTabs } from '@/components/PageTabs';
 import Form from 'next/form';
 import { AutoSubmitInput } from '@/components/ShellControls';
-import { requireUser } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
 import { param, SearchParams } from '@/lib/params';
 import { listMonth } from '@/lib/matriks';
 import { Card, Kpi, LoadingBlock, PageHeader } from '@/components/ui';
@@ -35,7 +35,7 @@ export function MatriksPage({ searchParams, view }: { searchParams: Promise<Sear
 }
 
 async function Matriks({ searchParams, view }: { searchParams: Promise<SearchParams>; view: 'input' | 'rekap' }) {
-  await requireUser(); // juga menandai halaman dihitung per request (bulan berjalan)
+  await requireAdmin(); // CS dialihkan ke dashboard; juga menandai halaman dihitung per request (bulan berjalan)
   const sp = await searchParams;
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
   const bulanParam = param(sp, 'bulan');

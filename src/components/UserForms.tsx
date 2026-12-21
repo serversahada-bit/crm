@@ -5,6 +5,8 @@ import { UserPlus } from 'lucide-react';
 import { createUser, resetPassword, updateUser } from '@/app/(crm)/pengguna/actions';
 import { changeOwnPassword } from '@/app/(crm)/akun/actions';
 import type { FormState } from '@/lib/userForm';
+
+const STATUS_KERJA = ['Kontrak', 'Tetap', 'Probation', 'Magang', 'Freelance'];
 import type { Role } from '@/lib/users';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
@@ -39,6 +41,73 @@ function RoleField({ defaultValue = 'cs' }: { defaultValue?: Role }) {
         <option value="admin">Admin / SPV (bisa kelola pengguna)</option>
       </select>
     </label>
+  );
+}
+
+type KaryawanValues = { nip: string; email: string; organisasi: string; posisi: string; jabatan: string; pangkat: string; statusKerja: string; tglMasuk: string };
+
+/** Data karyawan (dari HR): NIP, email, organisasi / posisi, jabatan / pangkat, status kerja, tanggal masuk. */
+function KaryawanFields({ value }: { value?: KaryawanValues }) {
+  const v = value;
+  return (
+    <fieldset className="karyawan-fields">
+      <legend>Data karyawan (opsional)</legend>
+      <div className="form-row">
+        <label className="field">
+          <span>NIP</span>
+          <input className="input-text" name="nip" defaultValue={v?.nip} maxLength={30} placeholder="mis. 312990038" />
+        </label>
+        <label className="field">
+          <span>Email</span>
+          <input className="input-text" name="email" type="email" defaultValue={v?.email} maxLength={150} placeholder="nama@gmail.com" />
+        </label>
+      </div>
+      <div className="form-row">
+        <label className="field">
+          <span>Organisasi</span>
+          <input className="input-text" name="organisasi" defaultValue={v?.organisasi ?? 'Marketing'} maxLength={100} />
+        </label>
+        <label className="field">
+          <span>Posisi</span>
+          <input className="input-text" name="posisi" defaultValue={v?.posisi ?? 'CRM'} maxLength={100} />
+        </label>
+      </div>
+      <div className="form-row">
+        <label className="field">
+          <span>Jabatan</span>
+          <input className="input-text" name="jabatan" list="jabatan-list" defaultValue={v?.jabatan} maxLength={100} placeholder="mis. Staff CRM" />
+          <datalist id="jabatan-list">
+            {['Staff CRM', 'Koordinator CRM', 'SPV CRM', 'Staff Sales Admin'].map((j) => (
+              <option key={j} value={j} />
+            ))}
+          </datalist>
+        </label>
+        <label className="field">
+          <span>Pangkat</span>
+          <input className="input-text" name="pangkat" list="pangkat-list" defaultValue={v?.pangkat} maxLength={50} placeholder="mis. Staff" />
+          <datalist id="pangkat-list">
+            {['Staff', 'Koordinator', 'SPV', 'Manager'].map((j) => (
+              <option key={j} value={j} />
+            ))}
+          </datalist>
+        </label>
+      </div>
+      <div className="form-row">
+        <label className="field">
+          <span>Status kerja</span>
+          <input className="input-text" name="status_kerja" list="status-kerja-list" defaultValue={v?.statusKerja} maxLength={30} placeholder="mis. Kontrak" />
+          <datalist id="status-kerja-list">
+            {STATUS_KERJA.map((j) => (
+              <option key={j} value={j} />
+            ))}
+          </datalist>
+        </label>
+        <label className="field">
+          <span>Tanggal masuk</span>
+          <input className="input-text" name="tgl_masuk" type="date" defaultValue={v?.tglMasuk} />
+        </label>
+      </div>
+    </fieldset>
   );
 }
 
@@ -81,6 +150,7 @@ function CreateUserForm({ csNames, onCancel, onSaved }: { csNames: string[]; onC
         <CsNameField csNames={csNames} />
       </div>
       <NewPasswordFields />
+      <KaryawanFields />
       <FormMessage state={state} />
       <div className="modal-actions">
         <button type="button" className="btn-ghost" onClick={onCancel}>
@@ -136,7 +206,7 @@ export function EditUserForm({
   user,
   csNames,
 }: {
-  user: { id: number; nama: string; role: Role; namaCs: string | null };
+  user: { id: number; nama: string; role: Role; namaCs: string | null; karyawan: KaryawanValues };
   csNames: string[];
 }) {
   const [state, action] = useActionState(updateUser, undefined);
@@ -147,8 +217,11 @@ export function EditUserForm({
         <span>Nama lengkap</span>
         <input className="input-text" name="nama" defaultValue={user.nama} required />
       </label>
-      <RoleField defaultValue={user.role} />
-      <CsNameField csNames={csNames} defaultValue={user.namaCs} />
+      <div className="form-row">
+        <RoleField defaultValue={user.role} />
+        <CsNameField csNames={csNames} defaultValue={user.namaCs} />
+      </div>
+      <KaryawanFields value={user.karyawan} />
       <FormMessage state={state} />
       <SubmitButton pending="Menyimpan...">Simpan perubahan</SubmitButton>
     </form>

@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { getScope, ownPhones } from '@/lib/scope';
 import Form from 'next/form';
 import Link from 'next/link';
 import type { RowDataPacket } from 'mysql2';
@@ -53,7 +54,15 @@ function prevMonth(month: string): string {
 async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const ds = await getDataset(); // daftar resi retur & indeks no. HP sudah ada di memori
   const sp = await searchParams;
-  const filter: TransaksiFilter = { q: param(sp, 'q'), dari: param(sp, 'dari'), sampai: param(sp, 'sampai'), status: param(sp, 'status') };
+  const scope = await getScope();
+  const phones = await ownPhones(scope);
+  const filter: TransaksiFilter = {
+    q: param(sp, 'q'),
+    dari: param(sp, 'dari'),
+    sampai: param(sp, 'sampai'),
+    status: param(sp, 'status'),
+    own: phones ? { key: scope.key, phones } : null,
+  };
   const { q, dari, sampai, status } = filter;
   const page = intParam(sp, 'page', 1);
   const { whereSql, args } = buildWhere(ds, filter);

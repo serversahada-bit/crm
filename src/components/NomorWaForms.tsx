@@ -214,7 +214,7 @@ export function NomorWaManager({
         title={
           <>
             <strong>Status harian</strong>
-            {nomor !== 'all' && ` · ${nomor}`} · langsung ketik di tabel
+            {nomor !== 'all' && ` · ${nomor}`}
           </>
         }
         toolbar={

@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { currentOwnFilter } from '@/lib/scope';
 import { rangeQuery, readRange, thisMonth } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
 import { connection } from 'next/server';
@@ -64,7 +65,7 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
   const sp = await searchParams;
   const today = todayWib();
   const range = readRange(sp, thisMonth(today));
-  const r = await progresReport(await getDataset(), range, param(sp, 'tim'), param(sp, 'produk'));
+  const r = await progresReport(await getDataset(), range, param(sp, 'tim'), param(sp, 'produk'), await currentOwnFilter());
   const total = r.rows.reduce(
     (t, x) => ({ closing: t.closing + x.total.closing, qty: t.qty + x.total.qty, omset: t.omset + x.total.omset }),
     { closing: 0, qty: 0, omset: 0 },
@@ -76,33 +77,34 @@ async function Progres({ searchParams }: { searchParams: Promise<SearchParams> }
 
   return (
     <>
-      <RangeFilter path="/progres" sp={sp} range={range} today={todayWib()} />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <label className="field">
-          <span>Tim</span>
-          <AutoSubmitSelect name="tim" defaultValue={r.tim}>
-            <option value="">CRM & CSO</option>
-            <option value="CRM">CRM (repeat order)</option>
-            <option value="CSO">CSO (akuisisi)</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Produk</span>
-          <AutoSubmitSelect name="produk" defaultValue={r.produk}>
-            <option value="">Semua produk</option>
-            {REPORT_PRODUCTS.map((p) => (
-              <option key={p.code} value={p.code}>
-                {p.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-        <a className="btn-ghost filter-action" href={`/api/export/progres?${query}`}>
-          <Download size={15} /> Export Excel
-        </a>
-      </Form>
+      <RangeFilter path="/progres" sp={sp} range={range} today={todayWib()}>
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <label className="field">
+            <span>Tim</span>
+            <AutoSubmitSelect name="tim" defaultValue={r.tim}>
+              <option value="">CRM & CSO</option>
+              <option value="CRM">CRM (repeat order)</option>
+              <option value="CSO">CSO (akuisisi)</option>
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>Produk</span>
+            <AutoSubmitSelect name="produk" defaultValue={r.produk}>
+              <option value="">Semua produk</option>
+              {REPORT_PRODUCTS.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.label}
+                </option>
+              ))}
+            </AutoSubmitSelect>
+          </label>
+          <a className="btn-ghost filter-action" href={`/api/export/progres?${query}`}>
+            <Download size={15} /> Export Excel
+          </a>
+        </Form>
+      </RangeFilter>
 
       <div className="stats-grid">
         <Kpi label="Closing / Alamat" value={formatNumber(total.closing)} hint="Customer unik per CS per hari" icon={MapPin} />

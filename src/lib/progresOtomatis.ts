@@ -6,6 +6,7 @@ import { PROGRES_HIDDEN_CS } from './config';
 import type { Dataset } from './dataset';
 import { datesDesc, rangeLabel, REPORT_PRODUCTS, todayWib } from './laporanOtomatis';
 import type { DateRange } from './range';
+import type { OwnFilter } from './scope';
 import { CHANNEL_CRM } from './normalize';
 import { loadLeadsDaily } from './progresSheet';
 import type { XlsxSheet } from './xlsx';
@@ -111,7 +112,7 @@ function mergeSameCs(rows: CsCapaian[]): CsCapaian[] {
   return [...byKey.values()].sort((a, b) => a.tim.localeCompare(b.tim) || b.total.qty - a.total.qty);
 }
 
-export async function progresReport(ds: Dataset, range: DateRange, tim: string, produk: string): Promise<ProgresReport> {
+export async function progresReport(ds: Dataset, range: DateRange, tim: string, produk: string, own: OwnFilter | null = null): Promise<ProgresReport> {
   const month = rangeLabel(range);
   const from = range.dari;
   const today = todayWib();
@@ -121,7 +122,7 @@ export async function progresReport(ds: Dataset, range: DateRange, tim: string, 
   const [leads] = await Promise.all([loadLeadsDaily(from, to)]);
   const cr = crmCr(ds, from, to);
   const rows = mergeSameCs(capaianPerCs(ds, from, to, (o) => o.date, (o) => !codes || codes.includes(o.product)))
-    .filter((r) => (!timFilter || r.tim === timFilter) && !PROGRES_HIDDEN_CS.includes(r.cs.toLowerCase()))
+    .filter((r) => (!timFilter || r.tim === timFilter) && !PROGRES_HIDDEN_CS.includes(r.cs.toLowerCase()) && (!own || own.cs(r.cs)))
     .map((r) => {
       const name = r.cs.toUpperCase();
       let n = 0;

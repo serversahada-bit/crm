@@ -6,6 +6,7 @@ import type { CustomerStatus } from '@/lib/dataset';
 import { SEGMENT_BY_ID, SegmentId } from '@/lib/rfm';
 import { formatNumber, formatPercent } from '@/utils/formatters';
 import { AutoSubmitSelect } from './ShellControls';
+import { ExportTables } from './ExportTables';
 
 export function PageHeader({ title, description, children }: { title: string; description: string; children?: React.ReactNode }) {
   return (
@@ -14,7 +15,10 @@ export function PageHeader({ title, description, children }: { title: string; de
         <h1>{title}</h1>
         <p>{description}</p>
       </div>
-      {children && <div className="view-header-actions">{children}</div>}
+      <div className="view-header-actions">
+        {children}
+        <ExportTables />
+      </div>
     </div>
   );
 }

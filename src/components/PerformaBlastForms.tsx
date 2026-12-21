@@ -178,7 +178,7 @@ export function PerformaBlastManager({ month, records, defaultTanggal }: { month
         title={
           <>
             <strong>Performa harian</strong>
-            {produk !== 'all' && ` · ${jpProductLabel(produk)}`} · langsung ketik di tabel
+            {produk !== 'all' && ` · ${jpProductLabel(produk)}`}
           </>
         }
         footer={(rows) => {

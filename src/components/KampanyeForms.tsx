@@ -9,6 +9,8 @@ import { PRODUCT_FILTERS } from '@/lib/normalize';
 import { formatNumber, formatPercent } from '@/utils/formatters';
 import { FormMessage, SubmitButton } from './AuthForms';
 import { Modal } from './Modal';
+import { InputModeToggle, useInputMode } from './InputMode';
+import { SheetColumn, SheetGrid, SheetValues } from './SheetGrid';
 
 /** Popup untuk menempel rekap closing tim (no. HP / kode booking) dan mencocokkannya dengan closing sistem. */
 export function MatchClosingButton({ campaignId }: { campaignId: number }) {
@@ -164,17 +166,88 @@ function withBlanks(rows: Row[], d: Defaults): Row[] {
  * dibuat begitu baris ditinggalkan / Enter, saat itu daftar customer segmennya dibekukan.
  * Baris yang sudah ada tersimpan otomatis setiap sel ditinggalkan.
  */
-export function KampanyeSheet({
-  campaigns,
-  stats,
-  segments,
-  defaults,
-}: {
+type KampanyeSheetProps = {
+  summary?: React.ReactNode; // mis. "3 kampanye · data per 18 Des 2026"
   campaigns: CampaignSheetRecord[];
   stats: Record<number, CampaignSheetStat>;
   segments: { id: string; label: string; count: number }[];
   defaults: Defaults;
-}) {
+};
+
+/** Daftar kampanye: mode Excel (ketik langsung) atau mode Form (Tambah / Edit / Hapus), sesuai pilihan user. */
+export function KampanyeSheet(props: KampanyeSheetProps) {
+  const { mode } = useInputMode();
+  return mode === 'crud' ? <KampanyeCrud {...props} /> : <KampanyeExcel {...props} />;
+}
+
+/** Mode Form: tabel baca saja + form popup dari kolom yang sama, disimpan dengan server action yang sama. */
+function KampanyeCrud({ summary, campaigns, stats, segments, defaults }: KampanyeSheetProps) {
+  const seg = (s: { label: string; count: number }) => `${s.label} (${s.count.toLocaleString('id-ID')})`;
+  const records = campaigns.map((c) => {
+    const st = stats[c.id];
+    return {
+      id: c.id,
+      values: {
+        nama: c.nama,
+        segmen: c.segmen,
+        produk: c.produk,
+        mulai: c.mulai,
+        selesai: c.selesai ?? '',
+        targetCr: crText(c.targetCr),
+        _locked: st && st.status !== 'Belum mulai' ? '1' : '',
+        _target: st ? formatNumber(st.target) : '',
+        _closing: st ? `${formatNumber(st.closing)} / ${formatNumber(st.needed)}` : '',
+        _cr: st ? formatPercent(st.cr, 2) : '',
+        _status: st?.status ?? '',
+      },
+    };
+  });
+  const locked = (v: SheetValues) => v._locked === '1';
+  const columns: SheetColumn[] = [
+    { key: 'nama', label: 'Nama kampanye', width: 230, kind: 'text', sticky: true, bold: true, max: 150, placeholder: "mis. Treatment Can't Lose Them" },
+    { key: 'segmen', label: 'Segmen target', width: 175, kind: 'select', options: segments.map((s) => ({ value: s.id, label: seg(s) })), disabled: locked },
+    { key: 'produk', label: 'Produk', width: 160, kind: 'select', options: PRODUCT_FILTERS.map((p) => ({ value: p.value, label: p.label })), disabled: locked },
+    { key: 'mulai', label: 'Mulai', width: 108, kind: 'date', disabled: locked },
+    { key: 'selesai', label: 'Selesai', width: 108, kind: 'date' },
+    { key: 'targetCr', label: 'Target CR', width: 84, title: 'Target CR (%)', kind: 'num', decimal: true },
+    { key: 'target', label: 'Target', width: 72, kind: 'calc', calc: (v) => v._target },
+    { key: 'closing', label: 'Closing', width: 84, kind: 'calc', calc: (v) => v._closing },
+    { key: 'cr', label: 'CR', width: 72, kind: 'calc', calc: (v) => v._cr },
+    {
+      key: 'status',
+      label: 'Status',
+      width: 104,
+      kind: 'calc',
+      calc: (v) => (v._status ? <span className={`pill tone-${STATUS_TONE[v._status as keyof typeof STATUS_TONE]}`}>{v._status}</span> : ''),
+    },
+  ];
+  return (
+    <SheetGrid
+      name="kampanye"
+      mode="crud"
+      itemLabel="kampanye"
+      records={records}
+      columns={columns}
+      defaults={{ nama: '', selesai: '', ...defaults }}
+      required={['nama', 'segmen', 'produk', 'mulai', 'targetCr']}
+      save={async (id, v) => {
+        const r = await saveCampaignRow({ id, nama: v.nama, segmen: v.segmen, produk: v.produk, mulai: v.mulai, selesai: v.selesai, targetCr: v.targetCr });
+        return r.error ? r : { id: r.id };
+      }}
+      remove={deleteCampaignRow}
+      deleteLabel={(v) => `kampanye "${v.nama}"? Daftar customer dan validasi closing-nya ikut terhapus`}
+      rowActions={(id) => (
+        <Link className="icon-link" href={`/kampanye/${id}`} title="Buka detail kampanye">
+          <ChevronRight size={15} />
+        </Link>
+      )}
+      title={summary}
+      help="Saat kampanye baru disimpan, daftar customer segmennya dibekukan. Segmen, produk, dan tanggal mulai hanya bisa diganti selama kampanye belum mulai (daftar customer diambil ulang otomatis)."
+    />
+  );
+}
+
+function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: KampanyeSheetProps) {
   const [rows, setRowsState] = useState<Row[]>(() => withBlanks(campaigns.map(fromRecord), defaults));
   const rowsRef = useRef(rows);
   const setRows = (next: Row[]) => {
@@ -316,7 +389,10 @@ export function KampanyeSheet({
   return (
     <>
       <div className="table-toolbar sheet-toolbar">
-        <span className="muted-small">Ketik langsung di tabel. Baris kosong paling bawah untuk kampanye baru.</span>
+        <span>
+          {summary} <span className="muted-small">· ketik langsung di tabel, baris kosong paling bawah untuk kampanye baru</span>
+        </span>
+        <InputModeToggle />
         <span className={`sheet-sync ${errors ? 'is-error' : unsaved ? 'is-saving' : ''}`} role="status">
           {errors ? (
             <>

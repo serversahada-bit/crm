@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { connection } from 'next/server';
 import Link from 'next/link';
 import { SearchParams } from '@/lib/params';
 import { addDays, readRange } from '@/lib/range';
@@ -7,6 +8,7 @@ import { todayWib } from '@/lib/laporanOtomatis';
 import { START_DATE } from '@/lib/config';
 import { getCurrentUser } from '@/lib/auth';
 import { getView } from '@/lib/dataset';
+import { getScope, scopeCampaign, scopeView } from '@/lib/scope';
 import { campaignProgress, campaignStatus, listCampaigns, loadMembers } from '@/lib/kampanye';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { SEGMENT_BY_ID, SEGMENTS } from '@/lib/rfm';
@@ -38,17 +40,20 @@ function nextMonthStart(): string {
 }
 
 async function KampanyeList({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const today = todayWib();
   // Default semua kampanye (termasuk yang belum mulai); bila rentang diisi, hanya kampanye yang periodenya bersinggungan.
   const range = readRange(sp, { dari: START_DATE, sampai: addDays(today, 365) });
-  const { ds, view } = await getView(DEFAULT_PRODUCT_FILTER);
+  const [{ ds, view: allView }, scope] = await Promise.all([getView(DEFAULT_PRODUCT_FILTER), getScope()]);
+  const view = scopeView(allView, scope);
   const isAdmin = isAdminRole((await getCurrentUser())?.role);
   const campaigns = (await listCampaigns()).filter((c) => c.mulai <= range.sampai && (!c.selesai || c.selesai >= range.dari));
   const rows = await Promise.all(
     campaigns.map(async (c) => {
       await getView(c.produk); // pastikan data produk kampanye sudah dihitung
-      return { c, status: campaignStatus(ds, c), progress: campaignProgress(ds, c, await loadMembers(c.id)) };
+      // CS: progres dari customer pegangannya saja
+      return { c, status: campaignStatus(ds, c), progress: campaignProgress(ds, ...scopeCampaign(scope, c, await loadMembers(c.id))) };
     }),
   );
   const segmentCounts = new Map<string, number>();
@@ -59,13 +64,20 @@ async function KampanyeList({ searchParams }: { searchParams: Promise<SearchPara
     <>
     <RangeFilter path="/kampanye" sp={sp} range={range} today={today} allFrom={START_DATE} note="kampanye yang berjalan di rentang ini" />
     <section className="table-card">
-      <div className="table-toolbar">
-        <span>
-          <strong>{rows.length}</strong> kampanye · data per {formatDate(ds.refDate)}
-        </span>
-      </div>
+      {!isAdmin && (
+        <div className="table-toolbar">
+          <span>
+            <strong>{rows.length}</strong> kampanye · data per {formatDate(ds.refDate)}
+          </span>
+        </div>
+      )}
       {isAdmin ? (
         <KampanyeSheet
+          summary={
+            <>
+              <strong>{rows.length}</strong> kampanye · data per {formatDate(ds.refDate)}
+            </>
+          }
           campaigns={rows.map(({ c }) => ({
             id: c.id,
             nama: c.nama,

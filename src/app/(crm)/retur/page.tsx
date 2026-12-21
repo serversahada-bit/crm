@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { connection } from 'next/server';
 import { inRange, rangeQuery, readRange } from '@/lib/range';
 import { RangeFilter } from '@/components/RangeFilter';
 import { todayWib } from '@/lib/laporanOtomatis';
@@ -7,7 +8,8 @@ import Form from 'next/form';
 import Link from 'next/link';
 import { MessageCircle, PackageX, RefreshCw, Trash2, UserX, Wallet } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth';
-import { getView, memo, monthLabel, ReturOrder } from '@/lib/dataset';
+import { memo, monthLabel, ReturOrder } from '@/lib/dataset';
+import { getScopedView, ownName, ownPhones } from '@/lib/scope';
 import { CHANNEL_CRM, CHANNEL_CSO, DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { listFu } from '@/lib/returFu';
@@ -67,6 +69,7 @@ function countBy(rows: ReturOrder[], key: (r: ReturOrder) => string): [string, n
 }
 
 async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await connection(); // dihitung per request: memakai tanggal hari ini (filter rentang)
   const sp = await searchParams;
   const produk = param(sp, 'produk', DEFAULT_PRODUCT_FILTER);
   // Rentang tanggal order; default semua data (sejak 2023).
@@ -77,7 +80,10 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const status = param(sp, 'status');
   const cs = param(sp, 'cs');
   const fu = param(sp, 'fu'); // '' | 'belum' | FuStatus
-  const [{ ds, view }, fuMap, sources, user] = await Promise.all([getView(produk), listFu(), listSources(), getCurrentUser()]);
+  const [{ ds, view, scope }, fuMap, sources, user] = await Promise.all([getScopedView(produk), listFu(), listSources(), getCurrentUser()]);
+  // CS: hanya retur yang dia layani atau milik customer pegangannya.
+  const own = await ownPhones(scope);
+  const mine = (r: ReturOrder) => !own || ownName(scope, r.cs) || own.has(r.phone);
   const isAdmin = isAdminRole(user?.role);
 
   const codes = PRODUCT_FILTERS.find((p) => p.value === produk)?.codes;
@@ -85,6 +91,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   const isCustomer = (phone: string) => ds.ordersByPhone.has(phone);
   const base = ds.returns.filter(
     (r) =>
+      mine(r) &&
       (!codes || codes.includes(r.product)) &&
       inRange(r.date, range) &&
       (sumber === 'semua' || DIVISI_OF[r.channel] === sumber.toUpperCase()),
@@ -105,13 +112,13 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
   // Rasio retur order CSO pada periode & produk yang sama.
   const delivered = memo(
     view,
-    `retur-cso|${rangeKey}`,
+    `retur-cso|${rangeKey}|${scope.key}`,
     () => view.orders.filter((o) => o.channel === CHANNEL_CSO && inRange(o.date, range)).length,
   );
   const csoReturns = base.filter((r) => r.channel === CHANNEL_CSO).length;
 
   // Rasio retur per bulan & divisi, dan per CS: semua order (terkirim + retur) produk & rentang tanggal yang difilter.
-  const rates = memo(view, `retur-rasio|${rangeKey}`, () => {
+  const rates = memo(view, `retur-rasio|${rangeKey}|${scope.key}`, () => {
     const byMonth = new Map<string, Rate>(); // "bulan|divisi"
     const byCs = new Map<string, Rate>(); // "cs|divisi"
     const count = (o: { month: number; channel: string; cs: string; date: string }, retur: boolean) => {
@@ -121,7 +128,7 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
       if (o.cs !== '-') add(byCs, `${o.cs}|${divisi}`, retur);
     };
     for (const o of view.orders) count(o, false);
-    for (const r of ds.returns) if (!codes || codes.includes(r.product)) count(r, true);
+    for (const r of ds.returns) if (mine(r) && (!codes || codes.includes(r.product))) count(r, true);
     return { byMonth, byCs };
   });
   const months = [...new Set([...rates.byMonth.keys()].map((k) => +k.split('|')[0]))].sort((a, b) => b - a).slice(0, 13);
@@ -141,53 +148,54 @@ async function Retur({ searchParams }: { searchParams: Promise<SearchParams> }) 
 
   return (
     <>
-      <RangeFilter path="/retur" sp={sp} range={range} today={today} allFrom={START_FROM} drop={['tahun']} />
-      <Form action="" className="filter-bar">
-        <input type="hidden" name="dari" value={range.dari} />
-        <input type="hidden" name="sampai" value={range.sampai} />
-        <ProductSelect value={produk} />
-        <label className="field">
-          <span>Divisi</span>
-          <AutoSubmitSelect name="sumber" defaultValue={sumber}>
-            <option value="semua">Semua divisi</option>
-            <option value="cso">CSO (iklan / WA)</option>
-            <option value="crm">CRM (repeat order)</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Status customer</span>
-          <AutoSubmitSelect name="status" defaultValue={status}>
-            <option value="">Semua</option>
-            <option value="bukan">Belum pernah terima paket (tidak dihitung customer)</option>
-            <option value="customer">Sudah jadi customer (ada order sukses)</option>
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>CS</span>
-          <AutoSubmitSelect name="cs" defaultValue={cs}>
-            <option value="">Semua CS</option>
-            {countBy(base, (r) => r.cs)
-              .filter(([k]) => k !== '-')
-              .map(([k]) => (
-                <option key={k} value={k}>
-                  {k}
+      <RangeFilter path="/retur" sp={sp} range={range} today={today} allFrom={START_FROM} drop={['tahun']}>
+        <Form action="" className="filter-bar">
+          <input type="hidden" name="dari" value={range.dari} />
+          <input type="hidden" name="sampai" value={range.sampai} />
+          <ProductSelect value={produk} />
+          <label className="field">
+            <span>Divisi</span>
+            <AutoSubmitSelect name="sumber" defaultValue={sumber}>
+              <option value="semua">Semua divisi</option>
+              <option value="cso">CSO (iklan / WA)</option>
+              <option value="crm">CRM (repeat order)</option>
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>Status customer</span>
+            <AutoSubmitSelect name="status" defaultValue={status}>
+              <option value="">Semua</option>
+              <option value="bukan">Belum pernah terima paket (tidak dihitung customer)</option>
+              <option value="customer">Sudah jadi customer (ada order sukses)</option>
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>CS</span>
+            <AutoSubmitSelect name="cs" defaultValue={cs}>
+              <option value="">Semua CS</option>
+              {countBy(base, (r) => r.cs)
+                .filter(([k]) => k !== '-')
+                .map(([k]) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+            </AutoSubmitSelect>
+          </label>
+          <label className="field">
+            <span>Follow-up</span>
+            <AutoSubmitSelect name="fu" defaultValue={fu}>
+              <option value="">Semua</option>
+              <option value="belum">Belum di-FU</option>
+              {FU_STATUSES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
                 </option>
               ))}
-          </AutoSubmitSelect>
-        </label>
-        <label className="field">
-          <span>Follow-up</span>
-          <AutoSubmitSelect name="fu" defaultValue={fu}>
-            <option value="">Semua</option>
-            <option value="belum">Belum di-FU</option>
-            {FU_STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </AutoSubmitSelect>
-        </label>
-      </Form>
+            </AutoSubmitSelect>
+          </label>
+        </Form>
+      </RangeFilter>
 
       <div className="stats-grid">
         <Kpi label="Order Retur / Gagal Kirim" value={formatNumber(base.length)} hint={`${formatNumber(phones.size)} no. HP`} icon={PackageX} tone="amber" />

@@ -6,6 +6,7 @@ import type { Dataset } from './dataset';
 import type { ProductCode } from './normalize';
 import { loadCosRange } from './progresSheet';
 import type { DateRange } from './range';
+import type { OwnFilter } from './scope';
 import { monthRange } from './promoForm';
 import type { XlsxSheet } from './xlsx';
 
@@ -92,11 +93,14 @@ function giftRekap(orders: CrmOrder[]): GiftRekap[] {
   return [...map.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
 }
 
-export async function promoReport(ds: Dataset, range: DateRange, produk: string): Promise<PromoReport> {
+export async function promoReport(ds: Dataset, range: DateRange, produk: string, own: OwnFilter | null = null): Promise<PromoReport> {
   const from = range.dari;
   const until = untilOf(range);
   const month = rangeLabel(range);
-  const [orders, cos] = await Promise.all([loadCrmOrders(ds, from, until), loadCosRange(from, until)]);
+  const [allOrders, cosAll] = await Promise.all([loadCrmOrders(ds, from, until), loadCosRange(from, until)]);
+  // CS: hanya order miliknya; angka sales promo dari file Progres (tingkat tim) tidak ditampilkan.
+  const orders = own ? allOrders.filter(own.order) : allOrders;
+  const cos = own ? new Map() : cosAll;
   const inScope = (o: CrmOrder) => !produk || reportProductOf(o.product) === produk;
   const scoped = orders.filter(inScope);
   const byDay = totalsBy(scoped, (o) => o.date);
@@ -201,11 +205,13 @@ export interface BlastReport {
 /** Produk di Jadwal Blasting -> produk laporan (Pheno Body & G'Nait masuk "Produk lain"). */
 const blastProductOf = (code: string) => (['GM', 'GMP', 'GMPLUS', 'SEREAL'].includes(code) ? code : 'LAIN');
 
-export async function blastReport(ds: Dataset, range: DateRange, produk: string): Promise<BlastReport> {
+export async function blastReport(ds: Dataset, range: DateRange, produk: string, own: OwnFilter | null = null): Promise<BlastReport> {
   const from = range.dari;
   const until = untilOf(range);
   const month = rangeLabel(range);
-  const [orders, blasts] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until)]);
+  const [allOrders, allBlasts] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until)]);
+  const orders = own ? allOrders.filter(own.order) : allOrders;
+  const blasts = own ? allBlasts.filter((b) => own.cs(b.cs)) : allBlasts;
   const scopedOrders = orders.filter((o) => !produk || reportProductOf(o.product) === produk);
   const scopedBlasts = blasts.filter((b) => !produk || blastProductOf(b.produk) === produk);
   const byDay = totalsBy(scopedOrders, (o) => o.date);

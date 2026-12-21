@@ -13,8 +13,8 @@ export function ExportTables() {
   return (
     <button
       type="button"
-      className="btn-ghost"
-      title="Export semua tabel di halaman ini ke Excel (sesuai filter yang aktif)"
+      className="btn-export"
+      title="Export data halaman ini ke Excel (sesuai filter yang aktif)"
       disabled={busy}
       onClick={() => {
         setBusy(true);
@@ -26,16 +26,28 @@ export function ExportTables() {
       }}
     >
       <FileSpreadsheet size={15} />
-      <span>Export Excel</span>
+      <span>Export</span>
     </button>
   );
 }
 
 type Cell = { v: string | number; style: number };
 
+/** Tautan export lengkap milik halaman (data semua halaman tabel, sesuai filter), di luar popup & template. */
+function pageExportLink(root: Element): string | null {
+  const a = [...root.querySelectorAll<HTMLAnchorElement>('a[href^="/api/export/"]')].find((x) => !x.closest('dialog') && !x.href.includes('template='));
+  return a ? a.getAttribute('href') : null;
+}
+
 function exportPage() {
   const root = document.querySelector('.page-body');
   if (!root) return;
+  // Halaman yang punya export lengkap dari server (mis. semua customer, bukan hanya 50 baris yang tampil): pakai itu.
+  const full = pageExportLink(root);
+  if (full) {
+    window.location.href = full;
+    return;
+  }
   const tables = [...root.querySelectorAll('table')].filter((t) => !t.closest('dialog:not([open])') && !t.closest('.no-export') && t.offsetParent !== null);
   if (!tables.length) {
     alert('Tidak ada tabel di halaman ini untuk diekspor.');
