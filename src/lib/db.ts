@@ -15,6 +15,9 @@ function isReadQuery(sql: unknown): boolean {
   return /^\s*(SELECT|SHOW|WITH)\b/i.test(text);
 }
 
+/** Sesi database memakai WIB (lihat createPool). */
+export const DB_WIB = process.env.NODE_ENV === 'production';
+
 function createPool(): mysql.Pool {
   const pool = mysql.createPool({
     host: process.env.DB_HOST ?? '127.0.0.1',
@@ -33,6 +36,11 @@ function createPool(): mysql.Pool {
     maxIdle: 2,
     idleTimeout: 20_000,
   });
+
+  // Jam database = WIB: NOW() / CURRENT_TIMESTAMP / CURDATE() memakai waktu Indonesia, bukan UTC bawaan server MySQL.
+  // Hanya di produksi, bersamaan dengan migrasi data lama (src/lib/migrasiWib.ts); saat dev data lama masih UTC
+  // karena server produksi versi lama masih menulis UTC sampai versi ini di-deploy.
+  if (DB_WIB) pool.on('connection', (conn) => conn.query("SET time_zone = '+07:00'"));
 
   // Bila koneksi dari pool ternyata sudah putus, pool membuangnya; query baca cukup diulang sekali dengan koneksi baru.
   const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
@@ -66,7 +74,7 @@ export async function ensureColumns(table: string, columns: Record<string, strin
   if (missing.length) await pool.query(`ALTER TABLE ${table} ${missing.map(([name, ddl]) => `ADD COLUMN ${name} ${ddl}`).join(', ')}`);
 }
 
-/** Jam sekarang di WIB, "YYYY-MM-DD HH:MM:SS". Jam database (NOW() / CURRENT_TIMESTAMP) memakai UTC. */
+/** Jam sekarang di WIB, "YYYY-MM-DD HH:MM:SS" (tidak bergantung pada zona waktu server / database). */
 export function nowWib(): string {
   return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 }

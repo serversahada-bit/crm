@@ -225,7 +225,7 @@ function groupByPhone<T extends { phone: string }>(rows: T[]): Map<string, T[]> 
 }
 
 async function loadFromDb(): Promise<Dataset> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()); // hari ini WIB
 
   // String yang sering berulang (kota, CS, channel) di-intern agar hemat memori.
   const interned = new Map<string, string>();

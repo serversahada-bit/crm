@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireUser } from '@/lib/auth';
 import { createPromo, deletePromo, replaceMonths, updatePromo } from '@/lib/jadwalPromo';
 import { parseJadwalPromoRows } from '@/lib/jadwalPromoImport';
@@ -16,6 +17,7 @@ const optionalInt = (raw: string) => (raw.trim() ? Math.min(parseMoney(raw), 10_
 
 export interface PromoRowInput {
   id: number | null;
+  token?: string; // tiket baris baru (anti dobel saat dikirim ulang)
   bulan: string; // "YYYY-MM"
   tanggal: string; // "YYYY-MM-DD", '' = promo all day
   produk: string;
@@ -65,7 +67,7 @@ export async function savePromoRow(row: PromoRowInput): Promise<{ id?: number; e
     refresh();
     return { id: row.id };
   }
-  const id = await createPromo(input, me.username);
+  const id = await saveOnce(row.token, () => createPromo(input, me.username), (rid) => updatePromo(rid, input, me.username));
   refresh();
   return { id };
 }

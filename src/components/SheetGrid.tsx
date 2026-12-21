@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { stableKeys } from '@/lib/rowKeys';
+import { useUndo } from '@/lib/useUndo';
+import { newSaveToken, SAVE_FAILED, withRetry } from '@/lib/retry';
 import type { ClipboardEvent, FocusEvent, KeyboardEvent } from 'react';
 import { AlertCircle, Check, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { parseMoney, parseSheetDate, splitSheetLine } from '@/lib/promoForm';
@@ -179,7 +182,7 @@ export function SheetGrid({
     return trailing >= blankRows ? list : [...list, ...Array.from({ length: blankRows - trailing }, () => blankRow(defaults))];
   };
 
-  const [rows, setRowsState] = useState<Row[]>(() => withBlanks(records.map((r) => fromRecord(r))));
+  const [rows, setRowsState] = useState<Row[]>(() => stableKeys(withBlanks(records.map((r) => fromRecord(r))), 's'));
   const rowsRef = useRef(rows);
   const setRows = (next: Row[]) => {
     rowsRef.current = withBlanks(next);
@@ -189,6 +192,13 @@ export function SheetGrid({
   const inflight = useRef(new Set<string>());
   const again = useRef(new Set<string>());
   const deleted = useRef(new Set<number>());
+  // Tiket baris baru (anti dobel saat simpan diulang otomatis), per baris sampai baris itu punya id.
+  const tokens = useRef(new Map<string, string>());
+  const tokenFor = (key: string) => {
+    let t = tokens.current.get(key);
+    if (!t) tokens.current.set(key, (t = newSaveToken()));
+    return t;
+  };
   const gridRef = useRef<HTMLTableSectionElement>(null);
   const focusValue = useRef('');
 
@@ -236,6 +246,7 @@ export function SheetGrid({
     if (!row) return;
     const next: Row = { ...row, values: { ...row.values, ...changes }, state: 'dirty', error: '' };
     if (isBlank(next)) next.state = 'idle';
+    history.record(key, row.values, next.values);
     patch(key, next);
   }
 
@@ -258,12 +269,14 @@ export function SheetGrid({
     inflight.current.add(key);
     patch(key, { state: 'saving', error: '' });
     let result: SheetSaveResult;
+    const payload = row.id ? sent : { ...sent, __token: tokenFor(key) };
     try {
-      result = await save(row.id, sent);
+      result = await withRetry(() => save(row.id, payload));
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     inflight.current.delete(key);
+    if (result.id) tokens.current.delete(key);
     const now = rowsRef.current.find((r) => r.key === key);
     if (!now) return; // baris sudah dihapus
     const changed = !same(now.values, sent, keys);
@@ -275,8 +288,8 @@ export function SheetGrid({
     if (again.current.delete(key) || changed) void saveRow(key);
   }
 
-  async function removeRow(row: Row) {
-    if (row.id && !confirm(`Hapus ${deleteLabel ? deleteLabel(row.values) : 'baris ini'}?`)) return;
+  async function removeRow(row: Row, ask = true) {
+    if (row.id && ask && !confirm(`Hapus ${deleteLabel ? deleteLabel(row.values) : 'baris ini'}?`)) return;
     setRows(rowsRef.current.filter((r) => r.key !== row.key));
     if (row.id && remove) {
       deleted.current.add(row.id);
@@ -288,9 +301,19 @@ export function SheetGrid({
     }
   }
 
+  // Ctrl+Z / Ctrl+Y: kembalikan isian baris lalu simpan (baris baru yang jadi kosong lagi dihapus).
+  const history = useUndo(gridRef, (key, vals) => {
+    edit(key, vals as SheetValues);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    if (now.id && remove && same(now.values, defaults, keys)) void removeRow(now, false);
+    else void saveRow(key);
+  });
+
   // ----- mode Form: tambah / ubah lewat popup -----
-  const [form, setForm] = useState<{ key: string | null; values: SheetValues; error: string; saving: boolean } | null>(null);
-  const openForm = (row: Row | null) => setForm({ key: row?.key ?? null, values: { ...(row ? row.values : defaults) }, error: '', saving: false });
+  const [form, setForm] = useState<{ key: string | null; values: SheetValues; error: string; saving: boolean; token: string } | null>(null);
+  const openForm = (row: Row | null) =>
+    setForm({ key: row?.key ?? null, values: { ...(row ? row.values : defaults) }, error: '', saving: false, token: newSaveToken() });
   const formSet = (k: string, v: string) => setForm((f) => (f ? { ...f, values: { ...f.values, [k]: v }, error: '' } : f));
 
   async function submitForm(addAnother: boolean) {
@@ -303,10 +326,12 @@ export function SheetGrid({
     const row = form.key ? rowsRef.current.find((r) => r.key === form.key) : undefined;
     setForm({ ...form, saving: true, error: '' });
     let result: SheetSaveResult;
+    const id = row?.id ?? null;
+    const payload = id ? form.values : { ...form.values, __token: form.token };
     try {
-      result = await save(row?.id ?? null, form.values);
+      result = await withRetry(() => save(id, payload));
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     if (result.error) {
       const error = result.error;
@@ -321,7 +346,7 @@ export function SheetGrid({
       const firstBlank = list.findIndex((r) => r.id === null && isBlank(r));
       setRows(firstBlank === -1 ? [...list, added] : [...list.slice(0, firstBlank), added, ...list.slice(firstBlank)]);
     }
-    setForm(addAnother ? { key: null, values: { ...defaults }, error: '', saving: false } : null);
+    setForm(addAnother ? { key: null, values: { ...defaults }, error: '', saving: false, token: newSaveToken() } : null);
   }
 
   // ----- tampilan -----
@@ -411,6 +436,7 @@ export function SheetGrid({
         if (col && col.kind !== 'calc') values[col.key] = pasteValue(col, value, values[col.key] ?? '');
       });
       const next: Row = { ...current, values, state: 'dirty', error: '' };
+      history.record(next.key, current.values, values); // satu tempel = satu langkah Ctrl+Z
       work = work.map((r) => (r.key === next.key ? next : r));
       touched.push(next.key);
       lineNo++;

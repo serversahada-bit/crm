@@ -35,8 +35,8 @@ const STATUS_TONE = { 'Belum mulai': 'info', Berjalan: 'warning', Selesai: '' } 
 
 /** Tanggal 1 bulan depan, default tanggal mulai kampanye. */
 function nextMonthStart(): string {
-  const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 1)).toISOString().slice(0, 10);
+  const [y, m] = todayWib().split('-').map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
 }
 
 async function KampanyeList({ searchParams }: { searchParams: Promise<SearchParams> }) {

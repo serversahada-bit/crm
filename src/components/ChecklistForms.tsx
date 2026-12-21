@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from 'react';
+import { stableKeys } from '@/lib/rowKeys';
+import { useUndo } from '@/lib/useUndo';
+import { newSaveToken, SAVE_FAILED, withRetry } from '@/lib/retry';
 import type { ClipboardEvent, FocusEvent, KeyboardEvent } from 'react';
 import { AlertCircle, Check, Loader2, Trash2, Users } from 'lucide-react';
 import { deleteTaskRow, saveTaskRow, toggleTaskAction } from '@/app/(crm)/aktivitas/actions';
@@ -137,7 +140,7 @@ export function ChecklistBoard({
   };
 
   // ----- baris tugas -----
-  const [rows, setRowsState] = useState<TaskRow[]>(() => withBlanks(sortTasks(tasks).map(fromTask), isAdmin));
+  const [rows, setRowsState] = useState<TaskRow[]>(() => stableKeys(withBlanks(sortTasks(tasks).map(fromTask), isAdmin), 't'));
   const rowsRef = useRef(rows);
   const setRows = (next: TaskRow[]) => {
     rowsRef.current = withBlanks(next, isAdmin);
@@ -145,6 +148,13 @@ export function ChecklistBoard({
   };
   const patch = (key: string, p: Partial<TaskRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
   const inflight = useRef(new Set<string>());
+  // Tiket baris baru (anti dobel saat simpan diulang otomatis), per baris sampai baris itu punya id.
+  const tokens = useRef(new Map<string, string>());
+  const tokenFor = (key: string) => {
+    let t = tokens.current.get(key);
+    if (!t) tokens.current.set(key, (t = newSaveToken()));
+    return t;
+  };
   const again = useRef(new Set<string>());
   const deleted = useRef(new Set<number>());
   const gridRef = useRef<HTMLTableSectionElement>(null);
@@ -189,6 +199,7 @@ export function ChecklistBoard({
     if (!row) return;
     const next: TaskRow = { ...row, ...p, state: 'dirty', error: '' };
     if (isBlank(next)) next.state = 'idle';
+    history.record(key, row, next);
     patch(key, next);
   }
 
@@ -208,11 +219,12 @@ export function ChecklistBoard({
     patch(key, { state: 'saving', error: '' });
     let result: { id?: number; error?: string };
     try {
-      result = await saveTaskRow({ id: row.id, tugas: row.tugas, periode: row.periode, untuk: row.untuk });
+      result = await withRetry(() => saveTaskRow({ id: row.id, token: row.id ? undefined : tokenFor(key), tugas: row.tugas, periode: row.periode, untuk: row.untuk }));
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     inflight.current.delete(key);
+    if (result.id) tokens.current.delete(key);
     const now = rowsRef.current.find((r) => r.key === key);
     if (!now) return;
     const changed = !sameContent(now, sent);
@@ -221,8 +233,8 @@ export function ChecklistBoard({
     if (again.current.delete(key) || changed) void save(key);
   }
 
-  async function remove(row: TaskRow) {
-    if (row.id && !confirm(`Hapus tugas "${row.tugas}"? Centang di hari-hari sebelumnya tetap tersimpan.`)) return;
+  async function remove(row: TaskRow, ask = true) {
+    if (row.id && ask && !confirm(`Hapus tugas "${row.tugas}"? Centang di hari-hari sebelumnya tetap tersimpan.`)) return;
     setRows(rowsRef.current.filter((r) => r.key !== row.key));
     if (row.id) {
       deleted.current.add(row.id);
@@ -233,6 +245,15 @@ export function ChecklistBoard({
       }
     }
   }
+
+  // Ctrl+Z / Ctrl+Y: kembalikan isian baris lalu simpan (baris baru yang jadi kosong lagi dihapus).
+  const history = useUndo(gridRef, (key, vals) => {
+    edit(key, vals as Partial<TaskRow>);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    if (now.id && isBlank({ ...now, id: null })) void remove(now, false);
+    else void save(key);
+  });
 
   const focusTugas = (rowIdx: number) => {
     const el = gridRef.current?.querySelector<HTMLTextAreaElement>(`[data-row="${rowIdx}"]`);
@@ -290,6 +311,7 @@ export function ChecklistBoard({
         state: 'dirty',
         error: '',
       };
+      history.record(next.key, current, next); // satu tempel = satu langkah Ctrl+Z
       work = work.map((r) => (r.key === next.key ? next : r));
       touched.push(next.key);
       i++;
@@ -526,7 +548,7 @@ export function ChecklistBoard({
           ]}
           defaults={{ tugas: '', periode: 'harian', untuk: '' }}
           required={['tugas']}
-          save={async (id, v) => saveTaskRow({ id, tugas: v.tugas, periode: v.periode, untuk: v.untuk.split(',').filter(Boolean) })}
+          save={async (id, v) => saveTaskRow({ id, token: v.__token, tugas: v.tugas, periode: v.periode, untuk: v.untuk.split(',').filter(Boolean) })}
           remove={deleteTaskRow}
           deleteLabel={(v) => `tugas "${v.tugas}"? Centang di hari-hari sebelumnya tetap tersimpan`}
           title={<strong>Daftar tugas rutin</strong>}

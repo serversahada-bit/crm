@@ -56,7 +56,7 @@ function exportPage() {
   const pageTitle = root.querySelector('h1')?.textContent?.trim() || document.title || 'Data';
   const used = new Set<string>();
   const sheets = tables.map((t, i) => ({ name: sheetName(titleOf(t) || `Tabel ${i + 1}`, used), rows: readTable(t) }));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
   const blob = new Blob([buildXlsx(sheets) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

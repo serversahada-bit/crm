@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireUser } from '@/lib/auth';
 import { csValue, getScope, NOT_OWN, ownRows, ownsRow } from '@/lib/scope';
 import { deleteNomorRow, findDay, insertNomor, listLatest, NOMOR_TABLE, updateNomor, upsertRows } from '@/lib/nomorWa';
@@ -44,7 +45,8 @@ export async function saveNomorRow(id: number | null, v: Record<string, string>)
     refresh();
     return { id, nomor };
   }
-  const newId = await insertNomor(input, me.username);
+  // __token = tiket baris baru dari browser: kiriman ulang (koneksi putus) tidak membuat baris dobel.
+  const newId = await saveOnce(v.__token, () => insertNomor(input, me.username), (rid) => updateNomor(rid, input, me.username));
   if (newId === 'duplikat') return dup;
   refresh();
   return { id: newId, nomor };

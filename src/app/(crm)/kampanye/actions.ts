@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { redirect } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { getView } from '@/lib/dataset';
@@ -19,6 +20,7 @@ function readId(fd: FormData): number {
 
 export interface CampaignRowInput {
   id: number | null;
+  token?: string; // tiket baris baru (anti dobel saat dikirim ulang)
   nama: string;
   segmen: string;
   produk: string;
@@ -50,7 +52,7 @@ export async function saveCampaignRow(row: CampaignRowInput): Promise<{ id?: num
 
   const { ds } = await getView(produk);
   if (!row.id) {
-    const id = await createCampaign(ds, input, me.username);
+    const id = await saveOnce(row.token, () => createCampaign(ds, input, me.username));
     refresh();
     return { id };
   }

@@ -1,6 +1,9 @@
 'use client';
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react';
+import { stableKeys } from '@/lib/rowKeys';
+import { useUndo } from '@/lib/useUndo';
+import { newSaveToken, SAVE_FAILED, withRetry } from '@/lib/retry';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import { AlertCircle, Check, Download, FileSpreadsheet, Loader2, Search, Trash2, Upload } from 'lucide-react';
 import { deletePromoRow, savePromoRow, uploadJadwalPromo } from '@/app/(crm)/jadwal-promo/actions';
@@ -274,7 +277,7 @@ function PromoSheet({
   today: string;
   children?: React.ReactNode;
 }) {
-  const [rows, setRowsState] = useState<PromoRow[]>(() => withBlanks(records.map(fromRecord), month));
+  const [rows, setRowsState] = useState<PromoRow[]>(() => stableKeys(withBlanks(records.map(fromRecord), month), 'p'));
   const rowsRef = useRef(rows);
   const setRows = (next: PromoRow[]) => {
     rowsRef.current = withBlanks(next, month);
@@ -282,6 +285,13 @@ function PromoSheet({
   };
   const patch = (key: string, p: Partial<PromoRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
   const inflight = useRef(new Set<string>());
+  // Tiket baris baru (anti dobel saat simpan diulang otomatis), per baris sampai baris itu punya id.
+  const tokens = useRef(new Map<string, string>());
+  const tokenFor = (key: string) => {
+    let t = tokens.current.get(key);
+    if (!t) tokens.current.set(key, (t = newSaveToken()));
+    return t;
+  };
   const again = useRef(new Set<string>());
   const deleted = useRef(new Set<number>());
   const gridRef = useRef<HTMLTableSectionElement>(null);
@@ -327,6 +337,7 @@ function PromoSheet({
     // Baris baru mulai diisi saat tabel disaring per produk: produknya ikut filter.
     if (isBlank(row) && !isBlank(next) && produk !== 'all' && !('produk' in p) && row.produk === 'GM') next = { ...next, produk };
     if (isBlank(next)) next.state = 'idle';
+    history.record(key, row, next);
     patch(key, next);
   }
 
@@ -352,28 +363,32 @@ function PromoSheet({
     patch(key, { state: 'saving', error: '' });
     let result: { id?: number; error?: string };
     try {
-      result = await savePromoRow({
-        id: row.id,
-        bulan: row.bulan,
-        tanggal,
-        produk: row.produk,
-        promo: row.promo,
-        program: row.program,
-        peruntukan: row.peruntukan,
-        dataBulan: row.dataBulan,
-        keterangan: row.keterangan,
-        jadwalDesain: row.jadwalDesain,
-        jumlahBonus: row.jumlahBonus,
-        sisaBonus: row.sisaBonus,
-        alamat: row.alamat,
-        box: row.box,
-        valueCreation: row.valueCreation,
-        evaluasi: row.evaluasi,
-      });
+      result = await withRetry(() =>
+        savePromoRow({
+          id: row.id,
+          token: row.id ? undefined : tokenFor(key),
+          bulan: row.bulan,
+          tanggal,
+          produk: row.produk,
+          promo: row.promo,
+          program: row.program,
+          peruntukan: row.peruntukan,
+          dataBulan: row.dataBulan,
+          keterangan: row.keterangan,
+          jadwalDesain: row.jadwalDesain,
+          jumlahBonus: row.jumlahBonus,
+          sisaBonus: row.sisaBonus,
+          alamat: row.alamat,
+          box: row.box,
+          valueCreation: row.valueCreation,
+          evaluasi: row.evaluasi,
+        }),
+      );
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     inflight.current.delete(key);
+    if (result.id) tokens.current.delete(key);
     const now = rowsRef.current.find((r) => r.key === key);
     if (!now) return;
     const changed = !sameContent(now, sent);
@@ -389,8 +404,8 @@ function PromoSheet({
     if (again.current.delete(key) || changed) void save(key);
   }
 
-  async function remove(row: PromoRow) {
-    if (row.id && !confirm(`Hapus promo ${jpProductLabel(row.produk)}: ${row.promo.slice(0, 40)}?`)) return;
+  async function remove(row: PromoRow, ask = true) {
+    if (row.id && ask && !confirm(`Hapus promo ${jpProductLabel(row.produk)}: ${row.promo.slice(0, 40)}?`)) return;
     setRows(rowsRef.current.filter((r) => r.key !== row.key));
     if (row.id) {
       deleted.current.add(row.id);
@@ -401,6 +416,15 @@ function PromoSheet({
       }
     }
   }
+
+  // Ctrl+Z / Ctrl+Y: kembalikan isian baris lalu simpan (baris baru yang jadi kosong lagi dihapus).
+  const history = useUndo(gridRef, (key, vals) => {
+    edit(key, vals as Partial<PromoRow>);
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    if (now.id && isBlank({ ...now, id: null })) void remove(now, false);
+    else void save(key);
+  });
 
   // ----- tampilan -----
   const todayText = tglText(today);
@@ -474,6 +498,7 @@ function PromoSheet({
           next.tanggal = iso === null ? value : tglText(iso);
         } else next[col.key as TextCol] = value.slice(0, col.max ?? 500);
       });
+      history.record(next.key, current, next); // satu tempel = satu langkah Ctrl+Z
       work = work.map((r) => (r.key === next.key ? next : r));
       touched.push(next.key);
       // "Semua" / beberapa produk dalam satu sel = satu baris per produk.
@@ -724,6 +749,7 @@ function PromoCrud({
         if (tanggal === null) return { error: 'Mulai Blast tidak terbaca. Contoh: 05/12/2026, 5 Des, 5, atau All day.' };
         const r = await savePromoRow({
           id,
+          token: v.__token,
           bulan: v.bulan || month,
           tanggal,
           produk: v.produk,

@@ -1,6 +1,9 @@
 'use client';
 
 import { useActionState, useEffect, useRef, useState } from 'react';
+import { stableKeys } from '@/lib/rowKeys';
+import { useUndo } from '@/lib/useUndo';
+import { newSaveToken, SAVE_FAILED, withRetry } from '@/lib/retry';
 import type { FocusEvent, KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { AlertCircle, Check, ChevronRight, ListChecks, Loader2, Trash2 } from 'lucide-react';
@@ -231,7 +234,7 @@ function KampanyeCrud({ summary, campaigns, stats, segments, defaults }: Kampany
       defaults={{ nama: '', selesai: '', ...defaults }}
       required={['nama', 'segmen', 'produk', 'mulai', 'targetCr']}
       save={async (id, v) => {
-        const r = await saveCampaignRow({ id, nama: v.nama, segmen: v.segmen, produk: v.produk, mulai: v.mulai, selesai: v.selesai, targetCr: v.targetCr });
+        const r = await saveCampaignRow({ id, token: v.__token, nama: v.nama, segmen: v.segmen, produk: v.produk, mulai: v.mulai, selesai: v.selesai, targetCr: v.targetCr });
         return r.error ? r : { id: r.id };
       }}
       remove={deleteCampaignRow}
@@ -248,7 +251,7 @@ function KampanyeCrud({ summary, campaigns, stats, segments, defaults }: Kampany
 }
 
 function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: KampanyeSheetProps) {
-  const [rows, setRowsState] = useState<Row[]>(() => withBlanks(campaigns.map(fromRecord), defaults));
+  const [rows, setRowsState] = useState<Row[]>(() => stableKeys(withBlanks(campaigns.map(fromRecord), defaults), 'k'));
   const rowsRef = useRef(rows);
   const setRows = (next: Row[]) => {
     rowsRef.current = withBlanks(next, defaults);
@@ -257,6 +260,13 @@ function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: Kampan
   const patch = (key: string, p: Partial<Row>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
 
   const inflight = useRef(new Set<string>());
+  // Tiket baris baru (anti dobel saat simpan diulang otomatis), per baris sampai baris itu punya id.
+  const tokens = useRef(new Map<string, string>());
+  const tokenFor = (key: string) => {
+    let t = tokens.current.get(key);
+    if (!t) tokens.current.set(key, (t = newSaveToken()));
+    return t;
+  };
   const again = useRef(new Set<string>());
   const deleted = useRef(new Set<number>());
   const gridRef = useRef<HTMLTableSectionElement>(null);
@@ -300,6 +310,7 @@ function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: Kampan
     if (!row) return;
     const next: Row = { ...row, [col]: value, state: 'dirty', error: '' };
     if (isBlank(next)) next.state = 'idle';
+    history.record(key, row, next);
     patch(key, next);
   }
 
@@ -315,19 +326,23 @@ function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: Kampan
     patch(key, { state: 'saving', error: '' });
     let result: { id?: number; error?: string };
     try {
-      result = await saveCampaignRow({
-        id: row.id,
-        nama: row.nama,
-        segmen: row.segmen,
-        produk: row.produk,
-        mulai: row.mulai,
-        selesai: row.selesai,
-        targetCr: row.targetCr,
-      });
+      result = await withRetry(() =>
+        saveCampaignRow({
+          id: row.id,
+          token: row.id ? undefined : tokenFor(key),
+          nama: row.nama,
+          segmen: row.segmen,
+          produk: row.produk,
+          mulai: row.mulai,
+          selesai: row.selesai,
+          targetCr: row.targetCr,
+        }),
+      );
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     inflight.current.delete(key);
+    if (result.id) tokens.current.delete(key);
     const now = rowsRef.current.find((r) => r.key === key);
     if (!now) return;
     const changed = !sameContent(now, sent);
@@ -336,8 +351,8 @@ function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: Kampan
     if (again.current.delete(key) || (changed && now.id)) void save(key);
   }
 
-  async function remove(row: Row) {
-    if (row.id && !confirm(`Hapus kampanye "${row.nama}"? Daftar customer dan validasi closing-nya ikut terhapus.`)) return;
+  async function remove(row: Row, ask = true) {
+    if (row.id && ask && !confirm(`Hapus kampanye "${row.nama}"? Daftar customer dan validasi closing-nya ikut terhapus.`)) return;
     setRows(rowsRef.current.filter((r) => r.key !== row.key));
     if (row.id) {
       deleted.current.add(row.id);
@@ -348,6 +363,15 @@ function KampanyeExcel({ summary, campaigns, stats, segments, defaults }: Kampan
       }
     }
   }
+
+  // Ctrl+Z / Ctrl+Y: kembalikan isian baris lalu simpan (baris baru yang jadi kosong lagi dihapus).
+  const history = useUndo(gridRef, (key, vals) => {
+    for (const [col, v] of Object.entries(vals)) edit(key, col as Col, String(v ?? ''));
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    if (now.id && isBlank({ ...now, id: null })) void remove(now, false);
+    else void save(key);
+  });
 
   const focusCell = (rowIdx: number, colIdx: number) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${rowIdx}-${colIdx}"]`);

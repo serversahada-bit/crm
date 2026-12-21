@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireUser } from '@/lib/auth';
 import { BLAST_TABLE, BlastInput, createBlast, deleteBlast, updateBlast } from '@/lib/blasting';
 import { csValue, getScope, NOT_OWN, ownsRow } from '@/lib/scope';
@@ -63,7 +64,8 @@ export async function saveBlastRow(id: number | null, values: Record<string, str
     refresh();
     return { id };
   }
-  const newId = await createBlast(input, me.username);
+  // __token = tiket baris baru dari browser: kiriman ulang (koneksi putus) tidak membuat baris dobel.
+  const newId = await saveOnce(values.__token, () => createBlast(input, me.username), (rid) => updateBlast(rid, input, me.username));
   refresh();
   return { id: newId };
 }

@@ -429,7 +429,7 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 .sheet-status option { color: var(--text-primary); background: var(--bg-card); }
 .sheet-grid tr.is-blank td:not(.col-no) { background: color-mix(in srgb, var(--bg-surface) 45%, var(--bg-card)); }
 .sheet-grid tr.is-blank .sheet-status { color: var(--text-muted); font-weight: 500; }
-.sheet-grid tr.is-error td:not(.col-no) { background: var(--danger-light); }
+.sheet-grid tr.is-error td:not(.col-no) { background: linear-gradient(var(--danger-light), var(--danger-light)), var(--bg-card); }
 .sheet-grid .col-remarks .sheet-cell { padding-right: 1.6rem; }
 .sheet-link { position: absolute; top: 0.55rem; right: 0.4rem; color: var(--primary-text); }
 .sheet-err { color: var(--danger-text); display: inline-flex; }
@@ -588,7 +588,9 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 .target-name { font-weight: 700; white-space: normal; }
 
 /* Jadwal promo: baris promo hari ini (paling atas) */
-.promo-sheet tr.is-today td:not(.col-no) { background: color-mix(in srgb, var(--success-light) 70%, var(--bg-card)); }
+/* tint dilapis di atas --bg-card supaya tetap opak: di dark mode --success-light itu rgba 0.15,
+   jadi tanpa lapisan ini kolom sticky (#, Mulai Blast) tembus pandang saat tabel digeser */
+.promo-sheet tr.is-today td:not(.col-no) { background: linear-gradient(color-mix(in srgb, var(--success-light) 70%, var(--bg-card)), color-mix(in srgb, var(--success-light) 70%, var(--bg-card))), var(--bg-card); }
 .promo-sheet tr.is-today td.col-no { box-shadow: inset 3px 0 0 var(--success); }
 
 /* Data Final (laporan CEO) */
@@ -626,7 +628,7 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 
 /* SheetGrid mode Form */
 .sg-grid td.sg-view { padding: 0.5rem 0.55rem; vertical-align: top; line-height: 1.4; white-space: pre-line; word-break: break-word; }
-.sg-grid tr.sg-crud-row:hover td { background: color-mix(in srgb, var(--primary-light) 35%, var(--bg-card)); }
+.sg-grid tr.sg-crud-row:hover td { background: linear-gradient(color-mix(in srgb, var(--primary-light) 35%, var(--bg-card)), color-mix(in srgb, var(--primary-light) 35%, var(--bg-card))), var(--bg-card); }
 .sg-grid td.sg-actions { white-space: nowrap; }
 .sg-grid td.sg-actions .icon-link { width: 26px; height: 26px; }
 .sheet-toolbar .btn-sm-pad { padding: 0.35rem 0.8rem; font-size: 0.82rem; }
@@ -835,3 +837,8 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 
 /* Top bar solid (tidak transparan) supaya isi halaman tidak terlihat tembus saat di-scroll */
 .top-navbar { background-color: var(--bg-sidebar); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 1px 0 var(--border-light); }
+
+/* ===== Pilih banyak sel di tabel isian (lib/gridNav.ts) ===== */
+.sheet-grid td[data-sel] { background: color-mix(in srgb, var(--primary) 14%, var(--bg-card)) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
+.sheet-grid td[data-sel] .sheet-cell, .sheet-grid td[data-sel] input, .sheet-grid td[data-sel] textarea, .sheet-grid td[data-sel] select { background: transparent; }
+.sheet-grid.sg-selecting, .sheet-grid.sg-selecting * { user-select: none; cursor: cell; }

@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useState, useTransition } from 'react';
+import { createContext, useContext, useEffect, useState, useTransition } from 'react';
+import { installSheetKeys } from '@/lib/gridNav';
 import { PenLine, Table2 } from 'lucide-react';
 import { setMyInputMode } from '@/app/(crm)/actions';
 
@@ -20,6 +21,8 @@ export function InputModeProvider({ initial, canSwitch, children }: { initial: I
     setLastInitial(initial);
     setLocal(initial);
   }
+  // Navigasi keyboard ala Excel di semua tabel isian (Tab, Shift+Tab, panah kiri / kanan), lihat lib/gridNav.ts.
+  useEffect(() => installSheetKeys(), []);
   const [, start] = useTransition();
   const setMode = (m: InputMode) => {
     setLocal(m); // langsung berganti, disimpan di belakang

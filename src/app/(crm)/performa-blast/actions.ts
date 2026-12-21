@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireUser } from '@/lib/auth';
 import { isJpProduct, jpProductLabel } from '@/lib/jadwalPromoForm';
 import { deletePerforma, insertPerforma, updatePerforma, upsertPerforma } from '@/lib/performaBlast';
@@ -32,7 +33,8 @@ export async function savePerformaRow(id: number | null, row: Record<string, str
     refresh();
     return { id };
   }
-  const newId = await insertPerforma(input, me.username);
+  // __token = tiket baris baru dari browser: kiriman ulang (koneksi putus) tidak membuat baris dobel.
+  const newId = await saveOnce(row.__token, () => insertPerforma(input, me.username), (rid) => updatePerforma(rid, input, me.username));
   if (newId === 'duplikat') return { error: `Data ${what} sudah ada di baris lain. Ubah baris tersebut.` };
   refresh();
   return { id: newId };

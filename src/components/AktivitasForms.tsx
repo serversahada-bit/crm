@@ -1,6 +1,9 @@
 'use client';
 
 import { useActionState, useEffect, useRef, useState } from 'react';
+import { stableKeys } from '@/lib/rowKeys';
+import { useUndo } from '@/lib/useUndo';
+import { newSaveToken, SAVE_FAILED, withRetry } from '@/lib/retry';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
@@ -152,7 +155,7 @@ export function AktivitasManager({
   const [query, setQuery] = useState('');
   const [importOpen, setImportOpen] = useState(false);
 
-  const [rows, setRowsState] = useState<GridRow[]>(() => withBlanks(records.map(fromRecord)));
+  const [rows, setRowsState] = useState<GridRow[]>(() => stableKeys(withBlanks(records.map(fromRecord)), 'r'));
   const rowsRef = useRef(rows);
   const setRows = (next: GridRow[]) => {
     rowsRef.current = withBlanks(next);
@@ -161,6 +164,13 @@ export function AktivitasManager({
   const patch = (key: string, p: Partial<GridRow>) => setRows(rowsRef.current.map((r) => (r.key === key ? { ...r, ...p } : r)));
 
   const inflight = useRef(new Set<string>());
+  // Tiket baris baru (anti dobel saat simpan diulang otomatis), per baris sampai baris itu punya id.
+  const tokens = useRef(new Map<string, string>());
+  const tokenFor = (key: string) => {
+    let t = tokens.current.get(key);
+    if (!t) tokens.current.set(key, (t = newSaveToken()));
+    return t;
+  };
   const again = useRef(new Set<string>());
   const deleted = useRef(new Set<number>());
   const gridRef = useRef<HTMLTableSectionElement>(null);
@@ -234,6 +244,7 @@ export function AktivitasManager({
     }
     if (col === 'nama' && !row.posisi) next.posisi = posisiOf(value);
     if (isBlank(next) && !next.id) next.state = 'idle';
+    history.record(key, row, next);
     patch(key, next);
   }
 
@@ -262,22 +273,26 @@ export function AktivitasManager({
     patch(key, { state: 'saving', error: '' });
     let result: { id?: number; error?: string };
     try {
-      result = await saveAktivitasRow({
-        id: row.id,
-        tanggal,
-        nama: nm,
-        posisi: row.posisi,
-        aktivitas: akt,
-        status: row.status,
-        mulai,
-        selesai,
-        remarks: row.remarks,
-        feedback: row.feedback,
-      });
+      result = await withRetry(() =>
+        saveAktivitasRow({
+          id: row.id,
+          token: row.id ? undefined : tokenFor(key),
+          tanggal,
+          nama: nm,
+          posisi: row.posisi,
+          aktivitas: akt,
+          status: row.status,
+          mulai,
+          selesai,
+          remarks: row.remarks,
+          feedback: row.feedback,
+        }),
+      );
     } catch {
-      result = { error: 'Gagal tersambung ke server. Coba lagi.' };
+      result = { error: SAVE_FAILED };
     }
     inflight.current.delete(key);
+    if (result.id) tokens.current.delete(key);
     const now = rowsRef.current.find((r) => r.key === key);
     if (!now) return; // baris sudah dihapus
     const changed = !sameContent(now, sent);
@@ -297,8 +312,8 @@ export function AktivitasManager({
     if (again.current.delete(key) || changed) void save(key);
   }
 
-  async function remove(row: GridRow) {
-    if (row.id && !confirm(`Hapus aktivitas ${row.nama}: ${row.aktivitas.slice(0, 40)}?`)) return;
+  async function remove(row: GridRow, ask = true) {
+    if (row.id && ask && !confirm(`Hapus aktivitas ${row.nama}: ${row.aktivitas.slice(0, 40)}?`)) return;
     setRows(rowsRef.current.filter((r) => r.key !== row.key));
     if (row.id) {
       deleted.current.add(row.id);
@@ -309,6 +324,15 @@ export function AktivitasManager({
       }
     }
   }
+
+  // Ctrl+Z / Ctrl+Y: kembalikan isian baris lalu simpan (baris baru yang jadi kosong lagi dihapus).
+  const history = useUndo(gridRef, (key, vals) => {
+    for (const [col, v] of Object.entries(vals)) edit(key, col as Col, String(v ?? ''));
+    const now = rowsRef.current.find((r) => r.key === key);
+    if (!now) return;
+    if (now.id && isBlank({ ...now, id: null })) void remove(now, false);
+    else void save(key);
+  });
 
   // ----- tampilan -----
   const q = query.trim().toLowerCase();
@@ -402,6 +426,7 @@ export function AktivitasManager({
         else next.posisi = carryPosisi || posisiOf(next.nama);
       }
       if (!isBlank(next)) Object.assign(next, prefill(next));
+      history.record(next.key, current, next); // satu tempel = satu langkah Ctrl+Z
       work = work.map((r) => (r.key === next.key ? next : r));
       touched.push(next.key);
       lineNo++;
@@ -812,7 +837,7 @@ function AktivitasCrud({
         const mulai = v.mulai.trim() ? parseTime(v.mulai) : '';
         const selesai = v.selesai.trim() ? parseTime(v.selesai) : '';
         if ((v.mulai.trim() && !mulai) || (v.selesai.trim() && !selesai)) return { error: 'Format jam tidak valid, contoh 08.00 atau 13.30.' };
-        const r = await saveAktivitasRow({ id, tanggal, nama: v.nama, posisi: v.posisi, aktivitas: v.aktivitas, status: v.status, mulai, selesai, remarks: v.remarks, feedback: v.feedback });
+        const r = await saveAktivitasRow({ id, token: v.__token, tanggal, nama: v.nama, posisi: v.posisi, aktivitas: v.aktivitas, status: v.status, mulai, selesai, remarks: v.remarks, feedback: v.feedback });
         return r.error ? r : { id: r.id, values: { nama: v.nama.trim().toUpperCase(), posisi: v.posisi.trim().toUpperCase(), mulai: dotTime(mulai), selesai: dotTime(selesai) } };
       }}
       remove={deleteAktivitasRow}

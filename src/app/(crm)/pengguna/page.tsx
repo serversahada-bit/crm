@@ -13,7 +13,7 @@ import { ROLE_LABEL, ROLE_TONE } from '@/lib/roles';
 
 /** Batas "login 7 hari terakhir" dalam format waktu database ("YYYY-MM-DD HH:MM:SS"). */
 function sevenDaysAgo(): string {
-  return new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
+  return new Date(Date.now() + 7 * 3600_000 - 7 * 86_400_000).toISOString().slice(0, 19).replace('T', ' '); // WIB
 }
 
 export default function PenggunaPage() {

@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireAdmin } from '@/lib/auth';
 import { copyMonth, createOneMatriks, deleteMatriks, nextUrutan, previousMonthWith, replaceDivisi, updateMatriks } from '@/lib/matriks';
 import { divisiLabel, isDivisi, parseMatriksSheet, matriksTextFromRows } from '@/lib/matriksForm';
@@ -38,7 +39,8 @@ export async function saveMatriksRow(id: number | null, v: Record<string, string
     refresh();
     return { id, urutan };
   }
-  const newId = await createOneMatriks(input, me.username);
+  // __token = tiket baris baru dari browser: kiriman ulang (koneksi putus) tidak membuat baris dobel.
+  const newId = await saveOnce(v.__token, () => createOneMatriks(input, me.username), (rid) => updateMatriks(rid, input, me.username));
   refresh();
   return { id: newId, urutan };
 }

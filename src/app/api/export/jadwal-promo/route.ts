@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   const bulan = request.nextUrl.searchParams.get('bulan') ?? '';
   if (request.nextUrl.searchParams.get('template') === '1') {
     // Template upload: judul kolom + 2 baris contoh (boleh dihapus).
-    const month = /^\d{4}-\d{2}$/.test(bulan) ? bulan : new Date().toISOString().slice(0, 7);
+    const month = /^\d{4}-\d{2}$/.test(bulan) ? bulan : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()).slice(0, 7);
     const file = await buildXlsxBook([
       {
         name: 'Jadwal Promo',

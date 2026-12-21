@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireAdmin, requireUser } from '@/lib/auth';
 import { isAdminRole } from '@/lib/roles';
 import { addTask, findTask, isPeriode, removeTask, setCheck, updateTask } from '@/lib/checklist';
@@ -48,6 +49,7 @@ function readFields(get: (name: string) => string): AktivitasInput | string {
 
 export type GridRowInput = Partial<Record<'tanggal' | 'nama' | 'posisi' | 'aktivitas' | 'status' | 'mulai' | 'selesai' | 'remarks' | 'feedback', string>> & {
   id?: number | null;
+  token?: string; // tiket baris baru (anti dobel saat dikirim ulang)
 };
 
 /** Simpan satu baris dari tabel isian (seperti spreadsheet): tanpa id = baris baru, dengan id = ubah. */
@@ -63,7 +65,7 @@ export async function saveAktivitasRow(row: GridRowInput): Promise<{ id?: number
     refresh();
     return { id };
   }
-  const newId = await createAktivitas([input], me.username);
+  const newId = await saveOnce(row.token, () => createAktivitas([input], me.username), (rid) => updateAktivitas(rid, input, me.username));
   refresh();
   return { id: newId };
 }
@@ -109,7 +111,7 @@ export async function toggleTaskAction(fd: FormData) {
  * Admin menambah (id null) atau mengubah satu tugas rutin dari tabel lembar kerja.
  * `untuk` kosong = semua orang, selain itu nama orang (huruf besar).
  */
-export async function saveTaskRow(row: { id: number | null; tugas: string; periode: string; untuk: string[] }): Promise<{ id?: number; error?: string }> {
+export async function saveTaskRow(row: { id: number | null; tugas: string; periode: string; untuk: string[]; token?: string }): Promise<{ id?: number; error?: string }> {
   const me = await requireAdmin();
   const tugas = clean(row.tugas, 300);
   if (!tugas) return { error: 'Tugas wajib diisi.' };
@@ -121,7 +123,8 @@ export async function saveTaskRow(row: { id: number | null; tugas: string; perio
     refresh();
     return { id: row.id };
   }
-  const id = await addTask(untuk, tugas, row.periode, me.username);
+  const periode = row.periode;
+  const id = await saveOnce(row.token, () => addTask(untuk, tugas, periode, me.username), (rid) => updateTask(rid, untuk, tugas, periode));
   refresh();
   return { id };
 }

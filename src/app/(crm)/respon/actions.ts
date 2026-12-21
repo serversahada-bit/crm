@@ -1,6 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
+import { saveOnce } from '@/lib/simpanSekali';
 import { requireUser } from '@/lib/auth';
 import { createRespon, deleteRespon, getAksi, RESPON_TABLE, ResponInput, updateRespon } from '@/lib/respon';
 import { isChatCategory, isResponProduct, normalizePhone } from '@/lib/responForm';
@@ -58,7 +59,8 @@ export async function saveResponRow(id: number | null, values: Record<string, st
     refresh();
     return { id, nomor: input.nomor };
   }
-  const newId = await createRespon(input, me.username);
+  // __token = tiket baris baru dari browser: kiriman ulang (koneksi putus) tidak membuat baris dobel.
+  const newId = await saveOnce(values.__token, () => createRespon(input, me.username), (rid) => updateRespon(rid, input, me.username));
   refresh();
   return { id: newId, nomor: input.nomor };
 }

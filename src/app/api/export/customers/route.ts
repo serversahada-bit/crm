@@ -76,7 +76,7 @@ export async function GET(request: NextRequest) {
   ]);
 
   const file = await buildXlsx('Customer', COLUMNS, rows);
-  const filename = `customer-${produk}${view.year ? `-rfm${view.year}` : ''}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const filename = `customer-${produk}${view.year ? `-rfm${view.year}` : ''}-${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date())}.xlsx`;
   return new Response(new Uint8Array(file), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
