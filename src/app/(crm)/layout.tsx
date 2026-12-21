@@ -64,9 +64,6 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
           <Suspense fallback={null}>
             <DataFreshness />
           </Suspense>
-          <Suspense fallback={<span className="muted-small">Memuat akun...</span>}>
-            <UserMenu />
-          </Suspense>
         </div>
       </aside>
       <NavBackdrop />
@@ -84,6 +81,10 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
               </button>
             </form>
             <ThemeToggle />
+            {/* Akun (nama, peran, keluar) di pojok kanan atas */}
+            <Suspense fallback={null}>
+              <UserMenu />
+            </Suspense>
           </div>
         </header>
         <div className="page-body">

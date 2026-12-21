@@ -820,3 +820,18 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 .card.danger-zone { border-color: color-mix(in srgb, var(--danger) 30%, var(--border-light)); }
 .card.danger-zone .side-head > svg { color: var(--danger); }
 @media (max-width: 900px) { .user-edit-grid { grid-template-columns: 1fr; } }
+
+/* ===== Akun di top bar kanan atas ===== */
+.top-navbar .user-menu { gap: 0.4rem; padding-left: 0.85rem; margin-left: 0.15rem; border-left: 1px solid var(--border-light); }
+.top-navbar .user-mini-profile { gap: 0.6rem; padding: 0.3rem 0.5rem 0.3rem 0.3rem; }
+.top-navbar .user-mini-profile:hover { background: var(--bg-surface); }
+.top-navbar .user-avatar { width: 34px; height: 34px; font-size: 0.75rem; }
+.top-navbar .user-meta { max-width: 190px; line-height: 1.25; }
+.top-navbar .user-menu .icon-button { width: 36px; height: 36px; }
+@media (max-width: 640px) {
+  .top-navbar .user-meta { display: none; }
+  .top-navbar .user-menu { padding-left: 0.5rem; }
+}
+
+/* Top bar solid (tidak transparan) supaya isi halaman tidak terlihat tembus saat di-scroll */
+.top-navbar { background-color: var(--bg-sidebar); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 1px 0 var(--border-light); }
