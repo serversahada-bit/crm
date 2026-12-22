@@ -2,7 +2,9 @@ import { Suspense } from 'react';
 import { getScope, ownPhones } from '@/lib/scope';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, CalendarClock, MessageCircle, Repeat, ShoppingBag, Wallet } from 'lucide-react';
+import { ArrowLeft, CalendarClock, MessageCircle, Repeat, ShoppingBag, StickyNote, Wallet } from 'lucide-react';
+import { listNotes, NOTE_MAX_LENGTH } from '@/lib/customerNotes';
+import { DeleteNoteButton, NoteForm } from '@/components/CustomerNotesForms';
 import { getCurrentUser } from '@/lib/auth';
 import { crmOptions } from '@/lib/customerQuery';
 import { Dataset, getView, Order, ReturOrder } from '@/lib/dataset';
@@ -56,7 +58,9 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
   const segment = SEGMENT_BY_ID[c.segment];
   const nextRo = c.avgInterval ?? 30;
   const assignment = ds.assignments.get(phone);
-  const isAdmin = isAdminRole((await getCurrentUser())?.role);
+  const me = await getCurrentUser();
+  const isAdmin = isAdminRole(me?.role);
+  const notes = await listNotes(phone);
   const crmNames = isAdmin ? crmOptions(all, (await listTeam()).map((m) => m.nama)) : [];
   const sourceLabel = CUSTOMER_SOURCES.find((s) => s.value === c.source)?.label;
 
@@ -80,6 +84,7 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
               RFM {c.r}-{c.f}-{c.m}
             </span>
             {c.returs > 0 && <span className="pill tone-danger">{c.returs}x retur / gagal kirim</span>}
+            {notes.length > 0 && <span className="pill tone-warning">{notes.length} catatan</span>}
           </div>
         </div>
         <a className="btn-primary-gradient" href={waLink(c.phone, `Halo kak ${c.name}, `)} target="_blank" rel="noreferrer">
@@ -102,6 +107,30 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
       <div className="note">
         <strong style={{ color: segment.color }}>{segment.label}:</strong> {segment.description} <em>Saran: {segment.action}</em>
       </div>
+
+      <Card
+        className="note-card"
+        icon={<StickyNote size={16} />}
+        title={notes.length ? `Catatan Customer (${notes.length})` : 'Catatan Customer'}
+        description="Catatan tim untuk customer ini. Customer yang punya catatan, namanya berwarna oranye di Data Customer & Top Customer."
+      >
+        {notes.length > 0 && (
+          <ul className="note-list">
+            {notes.map((n) => (
+              <li key={n.id} className="note-item">
+                <div>
+                  <p>{n.isi}</p>
+                  <span className="muted-small">
+                    {n.byName || n.by} · {formatDate(n.at.slice(0, 10))} {n.at.slice(11, 16).replace(':', '.')}
+                  </span>
+                </div>
+                {(n.by === me?.username || isAdmin) && <DeleteNoteButton id={n.id} />}
+              </li>
+            ))}
+          </ul>
+        )}
+        <NoteForm phone={c.phone} maxLength={NOTE_MAX_LENGTH} />
+      </Card>
 
       {isAdmin && (
         <Card

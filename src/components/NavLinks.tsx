@@ -40,7 +40,15 @@ type NavItem = {
 const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
   main: [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-    { href: '/customers', label: 'Data Customer', icon: Users },
+    {
+      href: '/customers',
+      label: 'Data Customer',
+      icon: Users,
+      children: [
+        { href: '/customers', label: 'Semua Customer', exact: true },
+        { href: '/customers/top', label: 'Top Customer' },
+      ],
+    },
     { href: '/transaksi', label: 'Riwayat Transaksi', icon: Receipt },
     { href: '/rfm', label: 'Analisa RFM', icon: Grid3x3 },
     { href: '/cohort', label: 'Analisa Cohort', icon: BarChart3 },

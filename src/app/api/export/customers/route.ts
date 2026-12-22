@@ -5,6 +5,7 @@ import { filterCustomers, readCustomerFilters } from '@/lib/customerQuery';
 import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
 import { SEGMENT_BY_ID } from '@/lib/rfm';
 import { buildXlsx, XlsxColumn } from '@/lib/xlsx';
+import { noteSummaries } from '@/lib/customerNotes';
 
 const COLUMNS: XlsxColumn[] = [
   { header: 'Nama', width: 26 },
@@ -34,6 +35,8 @@ const COLUMNS: XlsxColumn[] = [
   { header: 'M', width: 5 },
   { header: 'Segmen', width: 18 },
   { header: 'Status', width: 8 },
+  { header: 'Jumlah Catatan' },
+  { header: 'Catatan Terbaru', width: 40 },
 ];
 
 export async function GET(request: NextRequest) {
@@ -45,7 +48,8 @@ export async function GET(request: NextRequest) {
   // Order terakhir dari semua produk & semua tahun: segmen RFM per produk / per tahun bisa berisi customer
   // yang sebenarnya baru beli produk lain atau beli lagi di tahun berikutnya. Dicek dulu sebelum blast.
   const latestOf = (phone: string) => all.byPhone.get(phone);
-  const rows = filterCustomers(view, readCustomerFilters(sp)).map((c) => [
+  const notes = await noteSummaries();
+  const rows = filterCustomers(view, readCustomerFilters(sp), notes).map((c) => [
     c.name,
     c.phone, // tanpa +, spasi, atau -; disimpan sebagai teks agar tidak jadi 6,28E+12 di Excel
     waLink(c.phone),
@@ -73,6 +77,8 @@ export async function GET(request: NextRequest) {
     c.m,
     SEGMENT_BY_ID[c.segment].label,
     c.status,
+    notes.get(c.phone)?.count ?? 0,
+    notes.get(c.phone)?.last ?? '',
   ]);
 
   const file = await buildXlsx('Customer', COLUMNS, rows);

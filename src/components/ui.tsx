@@ -50,12 +50,29 @@ export function Kpi({
   );
 }
 
-export function Card({ title, description, children, actions }: { title: string; description?: string; children: React.ReactNode; actions?: React.ReactNode }) {
+export function Card({
+  title,
+  description,
+  children,
+  actions,
+  className,
+  icon,
+}: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+  icon?: React.ReactNode; // ikon kecil di depan judul
+}) {
   return (
-    <section className="card">
+    <section className={className ? `card ${className}` : 'card'}>
       <div className="card-head">
         <div>
-          <h3>{title}</h3>
+          <h3>
+            {icon}
+            {title}
+          </h3>
           {description && <p>{description}</p>}
         </div>
         {actions}

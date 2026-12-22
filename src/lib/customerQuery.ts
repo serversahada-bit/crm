@@ -26,6 +26,7 @@ export interface CustomerFilters {
   crm: string;
   kota: string;
   sort: string;
+  catatan: string; // '' | 'ada' (hanya customer yang punya catatan) | 'tanpa'
   /** 'ikut' = customer yang baru beli (lihat Customer.boughtRecently) tetap ditampilkan di daftar segmen. */
   baru: string;
 }
@@ -50,11 +51,13 @@ export function readCustomerFilters(sp: SearchParams): CustomerFilters {
     crm: param(sp, 'crm'),
     kota: param(sp, 'kota'),
     sort: param(sp, 'sort', 'terbaru'),
+    catatan: ['ada', 'tanpa'].includes(param(sp, 'catatan')) ? param(sp, 'catatan') : '',
     baru: param(sp, 'baru'),
   };
 }
 
-export function filterCustomers(view: CustomerView, f: CustomerFilters): Customer[] {
+/** `notePhones` = no. HP yang punya catatan (lihat customerNotes.ts), dipakai filter `catatan`. */
+export function filterCustomers(view: CustomerView, f: CustomerFilters, notePhones?: ReadonlySet<string> | ReadonlyMap<string, unknown>): Customer[] {
   const q = f.q.toLowerCase();
   const qPhone = q.replace(/\D/g, '').length >= 4 ? (normalizePhone(q) ?? q.replace(/\D/g, '').replace(/^0/, '')) : '';
   const kota = f.kota.toLowerCase();
@@ -86,6 +89,7 @@ export function filterCustomers(view: CustomerView, f: CustomerFilters): Custome
     if (f.cs && c.lastCs !== f.cs) return false;
     if (f.crm && c.crm !== f.crm) return false;
     if (kota && !c.kota.toLowerCase().includes(kota)) return false;
+    if (f.catatan && notePhones && notePhones.has(c.phone) !== (f.catatan === 'ada')) return false;
     return true;
   });
 }

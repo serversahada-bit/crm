@@ -842,3 +842,24 @@ select.sheet-cell { cursor: pointer; font-weight: 600; padding-right: 0.3rem; }
 .sheet-grid td[data-sel] { background: color-mix(in srgb, var(--primary) 14%, var(--bg-card)) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
 .sheet-grid td[data-sel] .sheet-cell, .sheet-grid td[data-sel] input, .sheet-grid td[data-sel] textarea, .sheet-grid td[data-sel] select { background: transparent; }
 .sheet-grid.sg-selecting, .sheet-grid.sg-selecting * { user-select: none; cursor: cell; }
+
+/* ===== Catatan customer: nama berwarna di daftar + kartu catatan di detail ===== */
+.link.strong.has-note { color: var(--warning-text); }
+.data-table tr.row-note > td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+.card.note-card { border-left: 4px solid var(--warning); }
+.note-card .card-head h3 { display: inline-flex; align-items: center; gap: 0.4rem; }
+.note-card .card-head h3 svg { color: var(--warning); }
+.note-list { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.note-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; align-items: start; padding: 0.7rem 0.85rem; border-radius: var(--radius-md); background: var(--warning-light); }
+.note-item p { margin: 0; font-size: 0.85rem; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-item .muted-small { display: block; margin-top: 0.3rem; }
+.note-form { display: flex; flex-direction: column; gap: 0.5rem; }
+.note-form textarea { width: 100%; resize: vertical; min-height: 64px; font: inherit; font-size: 0.85rem; }
+.note-form-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer; }
+.icon-btn:hover { color: var(--danger-text); border-color: var(--border-light); background: var(--bg-card); }
+/* Isi catatan terbaru di bawah nama customer (satu baris, sisanya ... ; isi lengkap di tooltip) */
+.note-snippet { display: flex; align-items: center; gap: 0.3rem; margin-top: 0.2rem; max-width: 240px; font-size: 0.72rem; font-weight: 500; color: var(--warning-text); cursor: help; }
+.note-snippet svg { flex-shrink: 0; }
+.note-snippet-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-snippet-more { flex-shrink: 0; font-weight: 700; padding: 0 0.35rem; border-radius: var(--radius-full); background: var(--warning-light); }

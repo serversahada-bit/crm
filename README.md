@@ -29,6 +29,7 @@ menghitung ulang ratusan ribu order. Sidebar menampilkan waktu upload terakhir d
 | --- | --- |
 | Dashboard | Total customer, customer RO, customer aktif, omzet, customer baru vs RO per bulan, channel, kota, CS |
 | Data Customer | Semua customer 2023-sekarang (no. HP, jumlah order/RO, total belanja, segmen), filter (termasuk **Bulan**: order pertama / ada order di bulan itu / order terakhir), export Excel, detail riwayat order |
+| Data Customer → Top Customer | Peringkat customer menurut total pembayaran **di rentang tanggal** (bukan seumur hidup): jumlah transaksi, hari beli, box, CS order terakhir, provinsi; filter produk, channel (bawaan CRM), CS terakhir, Top 50/100/200/500/semua; export Excel + sheet Ringkasan (`src/lib/topCustomer.ts`) |
 | Riwayat Transaksi | Order mentah dari `data_transaksi` |
 | Analisa RFM | 11 segmen RFM + saran tindakan, peta Recency x Frequency; bisa per tahun transaksi |
 | Analisa Cohort | Tabel retensi per bulan pertama beli, kurva retensi, berapa lama customer bertahan; filter tahun & sumber customer (CSO / CRM) |

@@ -3,7 +3,8 @@ import { getScopedView } from '@/lib/scope';
 import { connection } from 'next/server';
 import Form from 'next/form';
 import Link from 'next/link';
-import { Download, MessageCircle, Search, X } from 'lucide-react';
+import { Download, MessageCircle, Search, StickyNote, X } from 'lucide-react';
+import { noteSummaries } from '@/lib/customerNotes';
 import { RECENT_BUY_DAYS, START_DATE } from '@/lib/config';
 import { todayWib } from '@/lib/laporanOtomatis';
 import { RangeFilter } from '@/components/RangeFilter';
@@ -16,12 +17,19 @@ import { SEGMENTS } from '@/lib/rfm';
 import { Empty, LoadingBlock, PageHeader, Pagination, ProductSelect, SegmentBadge, StatusBadge } from '@/components/ui';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { FilterPopup } from '@/components/FilterPopup';
+import { PageTabs } from '@/components/PageTabs';
+import { CUSTOMER_TABS } from './tabs';
 import { formatDate, formatDays, formatNumber, formatPhone, formatRupiah } from '@/utils/formatters';
 
 const PAGE_SIZE = 50;
 
 // Param yang diatur dari popup Filter (dipakai untuk tombol reset).
-const POPUP_PARAMS = ['segmen', 'periode', 'status', 'tipe', 'sumber', 'tahun', 'dasar', 'cs', 'crm', 'kota'];
+const POPUP_PARAMS = ['segmen', 'periode', 'status', 'tipe', 'sumber', 'tahun', 'dasar', 'cs', 'crm', 'kota', 'catatan'];
+const CATATAN_OPTIONS = [
+  { value: '', label: 'Semua' },
+  { value: 'ada', label: 'Ada catatan' },
+  { value: 'tanpa', label: 'Belum ada catatan' },
+];
 const STATUS_OPTIONS = [
   { value: '', label: 'Semua' },
   { value: 'Aktif', label: 'Aktif (≤ 60 hari)' },
@@ -47,6 +55,7 @@ export default function CustomersPage({ searchParams }: { searchParams: Promise<
         title="Data Customer"
         description="Semua customer 2023 - sekarang: nomor telepon, riwayat pembelian, jumlah RO, dan segmen RFM."
       />
+      <PageTabs tabs={CUSTOMER_TABS} active="/customers" />
       <Suspense fallback={<LoadingBlock />}>
         <CustomerTable searchParams={searchParams} />
       </Suspense>
@@ -64,9 +73,10 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
   const periodeLabel = view.year ? String(view.year) : view.range ? `${formatDate(view.range.dari)} - ${formatDate(view.range.sampai)}` : '';
   const years = dataYears(ds);
   const team = (await listTeam()).map((m) => m.nama);
-  const rows = filterCustomers(view, f);
+  const notes = await noteSummaries();
+  const rows = filterCustomers(view, f, notes);
   // Daftar segmen tanpa customer yang baru beli produk lain / di tahun berikutnya (lihat RECENT_BUY_DAYS).
-  const hiddenRecent = f.segmen && f.baru !== 'ikut' ? filterCustomers(view, { ...f, baru: 'ikut' }).length - rows.length : 0;
+  const hiddenRecent = f.segmen && f.baru !== 'ikut' ? filterCustomers(view, { ...f, baru: 'ikut' }, notes).length - rows.length : 0;
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(intParam(sp, 'page', 1), totalPages);
   const pageRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -86,6 +96,7 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
     ['cs', f.cs && `CS: ${f.cs}`],
     ['crm', f.crm && `CRM: ${f.crm}`],
     ['kota', f.kota && `Kota: ${f.kota}`],
+    ['catatan', f.catatan && optLabel(CATATAN_OPTIONS, f.catatan)],
   ];
   const chips = chipDefs
     .filter(([, label]) => label)
@@ -224,7 +235,17 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
               ))}
             </select>
           </label>
-          <label className="field span-2">
+          <label className="field">
+            <span>Catatan</span>
+            <select className="dropdown-select" name="catatan" defaultValue={f.catatan}>
+              {CATATAN_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
             <span>Kota</span>
             <input className="input-text" name="kota" defaultValue={f.kota} placeholder="mis. Bekasi" />
           </label>
@@ -253,6 +274,17 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
         </a>
       </div>
 
+      {f.dari && (
+        <div className="note">
+          <span>
+            Kolom Order dan Total belanja di sini dihitung seumur hidup customer. Untuk peringkat pembelian di rentang ini saja, buka{' '}
+            <Link className="link" href={`/customers/top?dari=${f.dari}&sampai=${f.sampai}&produk=${produk}`}>
+              Top Customer
+            </Link>
+            .
+          </span>
+        </div>
+      )}
       {hiddenRecent > 0 && (
         <div className="note">
           <span>
@@ -298,12 +330,21 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((c) => (
-                <tr key={c.phone}>
+              {pageRows.map((c) => {
+                const note = notes.get(c.phone);
+                return (
+                <tr key={c.phone} className={note ? 'row-note' : undefined}>
                   <td>
-                    <Link className="link strong" href={`/customers/${c.phone}?produk=${produk}`}>
+                    <Link className={`link strong${note ? ' has-note' : ''}`} href={`/customers/${c.phone}?produk=${produk}`}>
                       {c.name}
                     </Link>
+                    {note && (
+                      <div className="note-snippet" title={note.count > 1 ? `${note.count} catatan. Terbaru: ${note.last}` : note.last}>
+                        <StickyNote size={12} />
+                        <span className="note-snippet-text">{note.last}</span>
+                        {note.count > 1 && <span className="note-snippet-more">+{note.count - 1}</span>}
+                      </div>
+                    )}
                     {c.returs > 0 && (
                       <div>
                         <span className="pill tone-danger" title="Order retur / gagal kirim tidak dihitung sebagai pembelian">
@@ -336,7 +377,8 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
                     <StatusBadge status={c.status} />
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
