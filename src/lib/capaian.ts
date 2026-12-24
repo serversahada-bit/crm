@@ -48,6 +48,8 @@ export interface CsCapaian {
 /**
  * Capaian per CS untuk order tanggal from..to. `keyOf` menentukan pengelompokan waktu (hari / bulan).
  * Beberapa order 1 customer di hari yang sama oleh CS yang sama = 1 closing.
+ * `codes` = filter produk. Order bundling beda produk: box & omset dihitung dari bagian produk yang difilter,
+ * closing hanya di produk utama order (produk dengan omset terbesar).
  */
 export function capaianPerCs(
   ds: Dataset,
@@ -55,12 +57,25 @@ export function capaianPerCs(
   to: string,
   keyOf: (o: Order) => string,
   filter: (o: Order) => boolean = () => true,
+  codes: ProductCode[] | null = null,
 ): CsCapaian[] {
   const ro = roIndex(ds);
   const result = new Map<string, CsCapaian>();
   const seen = new Set<string>();
   for (const o of ds.orders) {
     if (o.date < from || o.date > to || o.cs === '-' || !filter(o)) continue;
+    let qty = o.qty;
+    let omset = o.total;
+    let main = true;
+    if (codes) {
+      if (o.parts) {
+        const inside = o.parts.filter((p) => codes.includes(p.product));
+        if (!inside.length) continue;
+        qty = inside.reduce((s, p) => s + p.qty, 0);
+        omset = inside.reduce((s, p) => s + p.omset, 0);
+        main = codes.includes(o.product);
+      } else if (!codes.includes(o.product)) continue;
+    }
     const tim = timOf(o);
     const id = `${tim}|${o.cs}`;
     let row = result.get(id);
@@ -69,9 +84,10 @@ export function capaianPerCs(
     let c = row.byKey.get(key);
     if (!c) row.byKey.set(key, (c = emptyCapaian()));
     for (const target of [c, row.total]) {
-      target.qty += o.qty;
-      target.omset += o.total;
+      target.qty += qty;
+      target.omset += omset;
     }
+    if (!main) continue; // bagian produk tambahan dari order bundling: tanpa closing
     const buyer = `${id}|${o.date}|${o.phone}`;
     if (seen.has(buyer)) continue;
     seen.add(buyer);

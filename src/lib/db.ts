@@ -1,6 +1,41 @@
 import mysql from 'mysql2/promise';
 
-const globalForDb = globalThis as unknown as { crmPool?: mysql.Pool };
+// Dua database:
+// - SUMBER (DB_*): data order milik sistem lain (data_transaksi, tracking, data_customer, ...). Hanya dibaca.
+// - APLIKASI (APP_DB_*): tabel milik CRM sendiri (login_crm, crm_*): akun, inputan, kampanye, pembagian, dst.
+// Bila APP_DB_NAME kosong, tabel aplikasi ikut di database sumber (perilaku lama), dan hanya ada satu pool.
+const globalForDb = globalThis as unknown as { crmPool?: mysql.Pool; crmAppPool?: mysql.Pool };
+
+interface DbConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+}
+
+const SOURCE_DB: DbConfig = {
+  host: process.env.DB_HOST ?? '127.0.0.1',
+  port: Number(process.env.DB_PORT ?? 3306),
+  user: process.env.DB_USER ?? 'root',
+  password: process.env.DB_PASSWORD ?? '',
+  database: process.env.DB_NAME ?? 'dataslu',
+};
+
+const APP_DB: DbConfig | null = process.env.APP_DB_NAME
+  ? {
+      host: process.env.APP_DB_HOST ?? '127.0.0.1',
+      port: Number(process.env.APP_DB_PORT ?? 3306),
+      user: process.env.APP_DB_USER ?? 'root',
+      password: process.env.APP_DB_PASSWORD ?? '',
+      database: process.env.APP_DB_NAME,
+    }
+  : null;
+
+/** true = tabel aplikasi disimpan di database tersendiri (APP_DB_NAME diisi). */
+export const APP_DB_SEPARATE = APP_DB !== null;
+
+const isLocalHost = (host: string) => ['127.0.0.1', 'localhost', '::1'].includes(host);
 
 /** Koneksi putus di jalan (biasanya proxy/router menutup koneksi TCP yang lama diam). */
 const LOST_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST']);
@@ -18,17 +53,14 @@ function isReadQuery(sql: unknown): boolean {
 /** Sesi database memakai WIB (lihat createPool). */
 export const DB_WIB = process.env.NODE_ENV === 'production';
 
-function createPool(): mysql.Pool {
+function createPool(config: DbConfig): mysql.Pool {
   const pool = mysql.createPool({
-    host: process.env.DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.DB_PORT ?? 3306),
-    user: process.env.DB_USER ?? 'root',
-    password: process.env.DB_PASSWORD ?? '',
-    database: process.env.DB_NAME ?? 'dataslu',
+    ...config,
     connectionLimit: 5,
     dateStrings: true,
     // Database diakses lewat internet: kompresi protokol MySQL memangkas waktu muat seluruh order ±150 s -> ±23 s.
-    compress: true,
+    // Database di komputer yang sama tidak perlu dikompres.
+    compress: !isLocalHost(config.host),
     // Database di server lain (mis. Coolify lewat port publik): koneksi yang lama diam bisa diputus jaringan
     // tanpa pemberitahuan. Keep-alive menjaga koneksi tetap hidup, dan koneksi yang diam > 20 detik ditutup sendiri.
     enableKeepAlive: true,
@@ -55,10 +87,17 @@ function createPool(): mysql.Pool {
   return pool;
 }
 
-// Satu pool dipakai ulang, termasuk saat hot reload di mode dev.
-export const pool = globalForDb.crmPool ?? createPool();
+// Pool dipakai ulang, termasuk saat hot reload di mode dev.
+/** Database sumber (DB_*): data order dari sistem lain. Hanya untuk dibaca. */
+export const sourcePool = globalForDb.crmPool ?? createPool(SOURCE_DB);
 
-if (process.env.NODE_ENV !== 'production') globalForDb.crmPool = pool;
+/** Database aplikasi (APP_DB_*): semua tabel milik CRM. Sama dengan sourcePool bila APP_DB_NAME kosong. */
+export const pool = APP_DB ? (globalForDb.crmAppPool ?? createPool(APP_DB)) : sourcePool;
+
+if (process.env.NODE_ENV !== 'production') {
+  globalForDb.crmPool = sourcePool;
+  if (APP_DB) globalForDb.crmAppPool = pool;
+}
 
 /**
  * Tambah kolom yang belum ada ke tabel milik aplikasi (MySQL tidak punya ADD COLUMN IF NOT EXISTS).

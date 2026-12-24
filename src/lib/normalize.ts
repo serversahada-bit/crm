@@ -76,6 +76,59 @@ export function classifyProduct(row: {
   );
 }
 
+/** Bagian satu order bundling untuk satu produk. */
+export interface ProductPart {
+  product: ProductCode;
+  qty: number; // box
+  omset: number;
+}
+
+const BUNDLE_ITEMS = 5;
+
+/**
+ * Kolom item order (barang_n, jumlah_n, harga_n) untuk SELECT data_transaksi. barang_1 & jumlah_1 sudah dipilih
+ * di query masing-masing, jadi di sini hanya harga_1 dan item ke-2 dst.
+ */
+export const BUNDLE_COLUMNS_SQL = [
+  'harga_1',
+  ...Array.from({ length: BUNDLE_ITEMS - 1 }, (_, i) => `LEFT(barang_${i + 2}, 40) AS barang_${i + 2}, jumlah_${i + 2}, harga_${i + 2}`),
+].join(', ');
+
+/**
+ * Pecah order bundling per produk, mis. 261130RMCJA33 = Gamamilk Plus Eco 1 box Rp25.000 + Gamamilk 4 box Rp270.000.
+ * Hasil null bila order hanya berisi 1 produk berbayar (kasus umum): pakai produk order apa adanya.
+ * Omset dibagi sesuai porsi harga_n (item gratis / harga 0 tidak dapat omset), box sesuai jumlah_n. Sisa pembulatan
+ * dan selisih box masuk produk utama, jadi total omset & box order tetap sama. Urutan: produk dengan harga terbesar
+ * dulu = produk utama order (tempat order & closing dihitung).
+ */
+export function splitBundle(row: Record<string, unknown>, total: number, qty: number): ProductPart[] | null {
+  const items = new Map<ProductCode, { harga: number; qty: number }>();
+  for (let i = 1; i <= BUNDLE_ITEMS; i++) {
+    const harga = parseRupiah(row[`harga_${i}`] == null ? null : String(row[`harga_${i}`]));
+    if (!harga) continue;
+    const product = matchProduct(row[`barang_${i}`] == null ? null : String(row[`barang_${i}`]), true);
+    if (!product) continue;
+    const n = parseInt(String(row[`jumlah_${i}`] ?? '').replace(/[^\d]/g, ''), 10);
+    const item = items.get(product) ?? { harga: 0, qty: 0 };
+    item.harga += harga;
+    item.qty += Number.isFinite(n) && n > 0 && n < 1000 ? n : 0;
+    items.set(product, item);
+  }
+  if (items.size < 2) return null;
+  const list = [...items].sort((a, b) => b[1].harga - a[1].harga);
+  const sumHarga = list.reduce((s, [, x]) => s + x.harga, 0);
+  const parts: ProductPart[] = list.map(([product, x]) => ({ product, qty: x.qty, omset: Math.round((total * x.harga) / sumHarga) }));
+  const rest = parts.slice(1);
+  parts[0].omset = total - rest.reduce((s, p) => s + p.omset, 0);
+  parts[0].qty = Math.max(0, qty - rest.reduce((s, p) => s + p.qty, 0));
+  return parts;
+}
+
+/** Label produk order: "Gamamilk", atau "Gamamilk + Gamamilk Plus" untuk order bundling. */
+export function productLabelOf(o: { product: ProductCode; parts?: ProductPart[] | null }): string {
+  return o.parts ? o.parts.map((p) => PRODUCT_LABEL[p.product]).join(' + ') : PRODUCT_LABEL[o.product];
+}
+
 export const CHANNEL_CRM = 'CRM (Repeat Order)';
 /** Order dari iklan / WA yang ditangani CS akuisisi (CSO). */
 export const CHANNEL_CSO = 'Iklan / WA (Akuisisi)';

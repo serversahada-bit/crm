@@ -1,7 +1,7 @@
 // Paket yang tidak sampai ke customer (retur / gagal kirim), dibaca dari tabel tracking ekspedisi.
 // Order CSO yang retur tetap berstatus "1" di data_transaksi, jadi status pengirimannya harus dicek lewat no. resi.
 import type { RowDataPacket } from 'mysql2';
-import { pool } from './db';
+import { sourcePool } from './db';
 import { loadSheetResi, syncSources } from './returSheet';
 
 export type ReturKind = 'Retur' | 'Gagal kirim';
@@ -36,7 +36,7 @@ function toInfo(row: RowDataPacket): ReturInfo {
  * Resi di sheet FF = paket yang benar-benar kembali, jadi dihitung Retur walaupun status di tracking belum berubah.
  */
 export async function loadFailedDeliveries(): Promise<Map<string, ReturInfo>> {
-  const [rows] = await pool.query<RowDataPacket[]>(`${SELECT_FAILED} WHERE ${TRACKING_FAILED_SQL}`);
+  const [rows] = await sourcePool.query<RowDataPacket[]>(`${SELECT_FAILED} WHERE ${TRACKING_FAILED_SQL}`);
   const map = new Map<string, ReturInfo>(rows.map((row) => [row.tracking_id, toInfo(row)]));
   try {
     await syncSources();

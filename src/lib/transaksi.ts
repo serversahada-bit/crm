@@ -2,8 +2,19 @@
 import type { RowDataPacket } from 'mysql2';
 import { START_DATE } from './config';
 import type { Dataset } from './dataset';
-import { pool } from './db';
-import { classifyChannel, classifyProduct, isCancelled, MARKETPLACE_SQL, normalizePhone, parseRupiah, PRODUCT_LABEL } from './normalize';
+import { sourcePool } from './db';
+import {
+  BUNDLE_COLUMNS_SQL,
+  classifyChannel,
+  classifyProduct,
+  isCancelled,
+  MARKETPLACE_SQL,
+  normalizePhone,
+  parseQty,
+  parseRupiah,
+  productLabelOf,
+  splitBundle,
+} from './normalize';
 import type { XlsxSheet } from './xlsx';
 
 const CANCEL_SQL = "(status REGEXP 'batal|cancel|return|retur|gagal|lost by')";
@@ -99,13 +110,19 @@ export function returRowIds(ds: Dataset, f: TransaksiFilter): number[] | null {
 }
 
 export function selectRows(whereSql: string, args: unknown[], limit: number, offset: number) {
-  return pool.query<RowDataPacket[]>(
+  return sourcePool.query<RowDataPacket[]>(
     `SELECT kode_booking, resi, time_stamp, first_name, contack, kota, barang, barang_1, LEFT(isi_paket, 40) AS isi,
-            jumlah, total_harga, cs, adv, LEFT(keterangan, 60) AS ket, tipe_pembayaran, LEFT(status, 40) AS status
+            jumlah, jumlah_1, ${BUNDLE_COLUMNS_SQL}, total_harga, cs, adv, LEFT(keterangan, 60) AS ket, tipe_pembayaran, LEFT(status, 40) AS status
        FROM data_transaksi WHERE ${whereSql}
       ORDER BY time_stamp DESC LIMIT ? OFFSET ?`,
     [...args, limit, offset],
   );
+}
+
+/** Label produk satu baris data_transaksi: "Gamamilk", atau "Gamamilk + Gamamilk Plus" untuk order bundling. */
+export function rowProductLabel(r: RowDataPacket): string {
+  const parts = splitBundle(r, parseRupiah(r.total_harga), parseQty(r.jumlah ?? r.jumlah_1));
+  return productLabelOf({ product: classifyProduct(r as { barang_1: string; barang: string; isi: string; ket: string }), parts });
 }
 
 /** Baris transaksi untuk Excel, kolom sama dengan tabel di halaman (plus resi & alasan retur). */
@@ -139,7 +156,7 @@ export async function transaksiSheet(ds: Dataset, f: TransaksiFilter): Promise<X
         r.resi,
         r.first_name,
         r.contack,
-        PRODUCT_LABEL[classifyProduct(r as { barang_1: string; barang: string; isi: string; ket: string })],
+        rowProductLabel(r),
         r.jumlah === null || r.jumlah === '' || !Number.isFinite(Number(r.jumlah)) ? r.jumlah : Number(r.jumlah),
         parseRupiah(r.total_harga),
         r.cs,

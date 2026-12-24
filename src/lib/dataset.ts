@@ -1,9 +1,10 @@
 import { connection } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import { requireUser } from './auth';
-import { pool } from './db';
+import { sourcePool } from './db';
 import { ASSUME_GAMAMILK_BEFORE, CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX, RECENT_BUY_DAYS, START_DATE, STATUS_RULES } from './config';
 import {
+  BUNDLE_COLUMNS_SQL,
   classifyChannel,
   classifyProduct,
   cleanText,
@@ -16,7 +17,9 @@ import {
   parseRupiah,
   PRODUCT_FILTERS,
   ProductCode,
+  ProductPart,
   sourceOfChannel,
+  splitBundle,
   titleCase,
 } from './normalize';
 import { Assignment, distributeNewCustomers, loadAssignments } from './pembagian';
@@ -32,7 +35,8 @@ export interface Order {
   name: string;
   kota: string;
   provinsi: string;
-  product: ProductCode;
+  product: ProductCode; // produk utama (bundling: produk dengan omset terbesar)
+  parts: ProductPart[] | null; // rincian per produk bila order bundling beda produk (mis. Gamamilk + Gamamilk Plus)
   qty: number;
   total: number;
   cs: string;
@@ -154,7 +158,8 @@ export function monthLabel(month: number): string {
   return `${MONTHS_ID[month % 12]} ${Math.floor(month / 12)}`;
 }
 
-function productOf(row: RowDataPacket, date: string): ProductCode {
+function productOf(row: RowDataPacket, date: string, parts: ProductPart[] | null = null): ProductCode {
+  if (parts) return parts[0].product;
   const product = classifyProduct(row as { barang_1: string; barang: string; isi: string; ket: string });
   return product === 'LAIN' && date < ASSUME_GAMAMILK_BEFORE ? 'GM' : product;
 }
@@ -183,8 +188,8 @@ function orderDate(timeStamp: unknown, tanggalProses: unknown): string {
 function streamRows(sql: string, params: unknown[], onRow: (row: RowDataPacket) => void): Promise<number> {
   return new Promise((resolve, reject) => {
     let count = 0;
-    // pool.pool = pool inti mysql2 (API callback) yang mendukung .stream(); koneksi diambil & dikembalikan otomatis.
-    const stream = pool.pool.query(sql, params).stream({ highWaterMark: 5000 });
+    // sourcePool.pool = pool inti mysql2 (API callback) yang mendukung .stream(); koneksi diambil & dikembalikan otomatis.
+    const stream = sourcePool.pool.query(sql, params).stream({ highWaterMark: 5000 });
     stream.on('data', (row: RowDataPacket) => {
       try {
         onRow(row);
@@ -202,7 +207,7 @@ function streamRows(sql: string, params: unknown[], onRow: (row: RowDataPacket) 
 /** Waktu upload / sinkronisasi data terakhir dari file_upload_sheet & waktu_cron. null bila tidak tercatat. */
 async function lastUploadAt(): Promise<string | null> {
   try {
-    const [[row]] = await pool.query<RowDataPacket[]>(
+    const [[row]] = await sourcePool.query<RowDataPacket[]>(
       `SELECT GREATEST(COALESCE((SELECT MAX(tgl_upload) FROM file_upload_sheet), '1970-01-01 00:00:00'),
                        COALESCE((SELECT MAX(TIMESTAMP(tgl_cron, jam_cron)) FROM waktu_cron), '1970-01-01 00:00:00')) AS t`,
     );
@@ -277,6 +282,8 @@ async function loadFromDb(): Promise<Dataset> {
       return;
     }
     const total = parseRupiah(row.total_harga);
+    const qty = parseQty(row.jumlah ?? row.jumlah_1);
+    const parts = splitBundle(row, total, qty);
     const failed = row.resi ? failedByResi.get(row.resi) : undefined;
     if (failed) {
       totals.retur++;
@@ -290,7 +297,7 @@ async function loadFromDb(): Promise<Dataset> {
           phone,
           name: cleanText(row.first_name),
           kota: intern(cleanText(row.kota)),
-          product: productOf(row, date),
+          product: productOf(row, date, parts),
           total,
           cs,
           channel,
@@ -318,8 +325,9 @@ async function loadFromDb(): Promise<Dataset> {
       name: cleanText(row.first_name),
       kota: intern(cleanText(row.kota)),
       provinsi: intern(cleanText(row.provinsi)),
-      product: productOf(row, date),
-      qty: parseQty(row.jumlah ?? row.jumlah_1),
+      product: productOf(row, date, parts),
+      parts,
+      qty,
       total,
       cs,
       channel,
@@ -330,7 +338,7 @@ async function loadFromDb(): Promise<Dataset> {
     // Tanggal dipilih di JS, bukan dengan literal '0000-00-00' di SQL: MySQL 8 (mode NO_ZERO_DATE) menolak literal itu.
     `SELECT id, kode_booking, resi, time_stamp, tanggal_proses,
             contack, first_name, kota, provinsi, barang, barang_1, LEFT(isi_paket, 40) AS isi,
-            total_harga, jumlah, jumlah_1, cs, adv, ro, LEFT(keterangan, 60) AS ket, tipe_pembayaran,
+            total_harga, jumlah, jumlah_1, ${BUNDLE_COLUMNS_SQL}, cs, adv, ro, LEFT(keterangan, 60) AS ket, tipe_pembayaran,
             LEFT(status, 60) AS status
        FROM data_transaksi
       WHERE time_stamp >= ? OR tanggal_proses >= ?`,
@@ -341,7 +349,7 @@ async function loadFromDb(): Promise<Dataset> {
   returns.sort((a, b) => a.day - b.day);
   failedRows.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 
-  const [customerRows] = await pool.query<RowDataPacket[]>(
+  const [customerRows] = await sourcePool.query<RowDataPacket[]>(
     'SELECT hp_customer, nama_customer, kabupaten, provinsi, crm FROM data_customer',
   );
   const profiles = new Map<string, Profile>();
@@ -506,7 +514,7 @@ function buildView(ds: Dataset, filter: string, period: { from: string; to: stri
       ro: days.length - 1,
       qty: list.reduce((s, o) => s + o.qty, 0),
       spend: list.reduce((s, o) => s + o.total, 0),
-      products: [...new Set(list.map((o) => o.product))],
+      products: [...new Set(list.flatMap((o) => (o.parts ? o.parts.map((p) => p.product) : [o.product])))],
       lastProduct: last.product,
       lastCs: last.cs,
       firstChannel: first.channel,

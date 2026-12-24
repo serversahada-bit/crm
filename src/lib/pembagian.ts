@@ -3,7 +3,7 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { DISTRIBUTION_START, DISTRIBUTION_WAIT_DAYS } from './config';
 import type { Customer, Dataset } from './dataset';
-import { ensureColumns, nowWib, pool } from './db';
+import { ensureColumns, nowWib, pool, sourcePool } from './db';
 import {
   isRouteProduct,
   isWilayah,
@@ -222,7 +222,7 @@ export function pendingCustomers(ds: Dataset): Customer[] {
 async function deliveredBookings(ids: string[]): Promise<Set<string>> {
   const delivered = new Set<string>();
   for (let i = 0; i < ids.length; i += 1000) {
-    const [rows] = await pool.query<RowDataPacket[]>(
+    const [rows] = await sourcePool.query<RowDataPacket[]>(
       `SELECT d.kode_booking FROM data_transaksi d JOIN tracking t ON t.tracking_id = d.resi
         WHERE d.kode_booking IN (?) AND t.status_paket IN (?)`,
       [ids.slice(i, i + 1000), DELIVERED],
@@ -247,7 +247,7 @@ export interface Proposal {
 async function ecoBookings(ids: string[]): Promise<Set<string>> {
   const eco = new Set<string>();
   for (let i = 0; i < ids.length; i += 1000) {
-    const [rows] = await pool.query<RowDataPacket[]>(
+    const [rows] = await sourcePool.query<RowDataPacket[]>(
       `SELECT kode_booking FROM data_transaksi
         WHERE kode_booking IN (?) AND CONCAT_WS(' ', barang_1, barang, isi_paket) LIKE '%ECO%'`,
       [ids.slice(i, i + 1000)],

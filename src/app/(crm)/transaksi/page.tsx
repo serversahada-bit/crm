@@ -6,11 +6,11 @@ import type { RowDataPacket } from 'mysql2';
 import { FileSpreadsheet, Search } from 'lucide-react';
 import { CACHE_TTL_MS, START_DATE } from '@/lib/config';
 import { getDataset } from '@/lib/dataset';
-import { pool } from '@/lib/db';
-import { classifyChannel, classifyProduct, isCancelled, normalizePhone, parseRupiah, PRODUCT_LABEL } from '@/lib/normalize';
+import { sourcePool } from '@/lib/db';
+import { classifyChannel, isCancelled, normalizePhone, parseRupiah } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { monthRange } from '@/lib/promoForm';
-import { buildWhere, EXPORT_MAX_DAYS, returRowIds, selectRows, TransaksiFilter } from '@/lib/transaksi';
+import { buildWhere, EXPORT_MAX_DAYS, returRowIds, rowProductLabel, selectRows, TransaksiFilter } from '@/lib/transaksi';
 import { AutoSubmitSelect } from '@/components/ShellControls';
 import { Empty, LoadingBlock, PageHeader, Pagination } from '@/components/ui';
 import { formatDate, formatNumber, formatRupiah } from '@/utils/formatters';
@@ -25,7 +25,7 @@ async function countRows(whereSql: string, args: unknown[]): Promise<number> {
   const key = `${whereSql}|${JSON.stringify(args)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.total;
-  const [[{ total }]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM data_transaksi WHERE ${whereSql}`, args);
+  const [[{ total }]] = await sourcePool.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM data_transaksi WHERE ${whereSql}`, args);
   if (cache.size > 500) cache.clear();
   cache.set(key, { total, at: Date.now() });
   return total;
@@ -196,7 +196,7 @@ async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams>
                         <span className="muted-small">{r.contack || '-'}</span>
                       )}
                     </td>
-                    <td>{PRODUCT_LABEL[classifyProduct(r as { barang_1: string; barang: string; isi: string; ket: string })]}</td>
+                    <td>{rowProductLabel(r)}</td>
                     <td className="num">{r.jumlah ?? '-'}</td>
                     <td className="num nowrap">{formatRupiah(parseRupiah(r.total_harga))}</td>
                     <td>{r.cs || '-'}</td>

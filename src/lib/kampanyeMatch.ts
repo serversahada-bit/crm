@@ -3,7 +3,7 @@
 // Isian yang tidak cocok diberi alasan supaya tim tahu apa yang perlu dicek.
 import type { RowDataPacket } from 'mysql2';
 import type { Dataset } from './dataset';
-import { pool } from './db';
+import { sourcePool } from './db';
 import { Campaign, CampaignProgress, isBoughtBefore, MemberResult } from './kampanye';
 import { classifyChannel, isCancelled, isMarketplace, normalizePhone, PRODUCT_LABEL } from './normalize';
 import { SEGMENT_BY_ID } from './rfm';
@@ -60,7 +60,7 @@ interface CodeRow {
 async function lookupCodes(codes: string[]): Promise<Map<string, CodeRow>> {
   const out = new Map<string, CodeRow>();
   if (!codes.length) return out;
-  const [rows] = await pool.query<RowDataPacket[]>(
+  const [rows] = await sourcePool.query<RowDataPacket[]>(
     `SELECT kode_booking, resi, contack, time_stamp, tanggal_proses, LEFT(keterangan, 60) AS ket, tipe_pembayaran, adv, ro, LEFT(status, 60) AS status
        FROM data_transaksi
       WHERE kode_booking IN (?) OR resi IN (?)`,

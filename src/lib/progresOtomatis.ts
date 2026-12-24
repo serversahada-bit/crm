@@ -121,7 +121,7 @@ export async function progresReport(ds: Dataset, range: DateRange, tim: string, 
   const timFilter = tim === 'CRM' || tim === 'CSO' ? tim : '';
   const [leads] = await Promise.all([loadLeadsDaily(from, to)]);
   const cr = crmCr(ds, from, to);
-  const rows = mergeSameCs(capaianPerCs(ds, from, to, (o) => o.date, (o) => !codes || codes.includes(o.product)))
+  const rows = mergeSameCs(capaianPerCs(ds, from, to, (o) => o.date, undefined, codes))
     .filter((r) => (!timFilter || r.tim === timFilter) && !PROGRES_HIDDEN_CS.includes(r.cs.toLowerCase()) && (!own || own.cs(r.cs)))
     .map((r) => {
       const name = r.cs.toUpperCase();

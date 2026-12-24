@@ -8,7 +8,7 @@ import { DeleteNoteButton, NoteForm } from '@/components/CustomerNotesForms';
 import { getCurrentUser } from '@/lib/auth';
 import { crmOptions } from '@/lib/customerQuery';
 import { Dataset, getView, Order, ReturOrder } from '@/lib/dataset';
-import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, PRODUCT_LABEL, waLink } from '@/lib/normalize';
+import { CUSTOMER_SOURCES, DEFAULT_PRODUCT_FILTER, productLabelOf, waLink } from '@/lib/normalize';
 import { listTeam } from '@/lib/pembagian';
 import { param, SearchParams } from '@/lib/params';
 import { SEGMENT_BY_ID } from '@/lib/rfm';
@@ -187,7 +187,7 @@ async function CustomerDetail({ params, searchParams }: { params: Promise<{ phon
                 <tr key={`${o.id}-${i}`} className={o.retur ? 'row-muted' : undefined}>
                   <td className="nowrap">{formatDate(o.date)}</td>
                   <td className="mono">{o.id}</td>
-                  <td>{PRODUCT_LABEL[o.product]}</td>
+                  <td>{productLabelOf(o)}</td>
                   <td className="num">{o.qty ?? '-'}</td>
                   <td className="num nowrap">{formatRupiah(o.total)}</td>
                   <td>{o.cs}</td>

@@ -1,7 +1,7 @@
 // Angka dari file "Progres <Bulan> <Produk> <Tahun>" yang diimpor ke database (tabel data_cos_harian, data_crm_cs).
 // Dipakai sebagai pembanding / pelengkap data transaksi, mis. total sales promotion dan leads CS akuisisi.
 import type { RowDataPacket } from 'mysql2';
-import { pool } from './db';
+import { sourcePool } from './db';
 import type { ProductCode } from './normalize';
 import { monthRange } from './promoForm';
 
@@ -29,7 +29,7 @@ export function loadCosDaily(month: string): Promise<Map<string, CosDay>> {
 
 /** Data COS harian (file Progres) tanggal from..to. */
 export async function loadCosRange(from: string, to: string): Promise<Map<string, CosDay>> {
-  const [rows] = await pool.query<RowDataPacket[]>(
+  const [rows] = await sourcePool.query<RowDataPacket[]>(
     `SELECT tanggal, produk, spend_sales_promotion AS sp, omset_crm FROM data_cos_harian
       WHERE jenis = 'DATA' AND tanggal BETWEEN ? AND ?`,
     [from, to],
@@ -47,7 +47,7 @@ export async function loadCosRange(from: string, to: string): Promise<Map<string
 
 /** Leads CS akuisisi per hari dari sheet CS (data_crm_cs): "tanggal|NAMA CS" -> leads (form + WA + lain). */
 export async function loadLeadsDaily(from: string, to: string): Promise<Map<string, number>> {
-  const [rows] = await pool.query<RowDataPacket[]>(
+  const [rows] = await sourcePool.query<RowDataPacket[]>(
     `SELECT tanggal, cs, SUM(COALESCE(lead_form, 0) + COALESCE(lead_wa, 0) + COALESCE(lead_lain, 0)) AS leads
        FROM data_crm_cs WHERE tanggal BETWEEN ? AND ? GROUP BY tanggal, cs`,
     [from, to],

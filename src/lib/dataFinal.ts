@@ -4,7 +4,7 @@ import type { RowDataPacket } from 'mysql2';
 import { listRange as listBlasts } from './blasting';
 import { deliveryRate, sumBlast } from './blastingForm';
 import { Capaian, capaianPerCs, csKey, emptyCapaian } from './capaian';
-import { DayTotals, emptyTotals, loadCrmOrders, sumTotals, totalsBy } from './crmOrders';
+import { DayTotals, emptyTotals, loadCrmOrders, splitByProduct, sumTotals, totalsBy } from './crmOrders';
 import { Dataset, getView } from './dataset';
 import { nowWib, pool } from './db';
 import type { DocBlock } from './docx';
@@ -194,7 +194,8 @@ export async function finalReport(ds: Dataset, period: FinalPeriod): Promise<Fin
   if (others.now.closing || others.prev.closing) perCs.push({ cs: 'Lainnya (di luar Tim CRM)', ...others, targetBox: null, targetAlamat: null });
   perCs.sort((a, b) => b.now.qty - a.now.qty);
 
-  const byProduct = totalsBy(orders, (o) => reportProductOf(o.product));
+  // Order bundling beda produk dipecah: omset & box ke produknya masing-masing, order & closing di produk utama.
+  const byProduct = totalsBy(splitByProduct(orders), (o) => reportProductOf(o.product));
   const returs = ds.returns.filter((r) => r.channel.startsWith('CRM') && r.date >= period.from && r.date <= period.to);
   const bt = sumBlast(blasts);
 
@@ -224,7 +225,7 @@ export async function finalReport(ds: Dataset, period: FinalPeriod): Promise<Fin
     prev: sumFor(capPrev, () => true),
     team: teamTarget,
     perCs,
-    perProduct: REPORT_PRODUCTS.map((r) => ({ code: r.code, t: byProduct.get(r.code) ?? emptyTotals() })).filter((r) => r.t.orders),
+    perProduct: REPORT_PRODUCTS.map((r) => ({ code: r.code, t: byProduct.get(r.code) ?? emptyTotals() })).filter((r) => r.t.orders || r.t.omset),
     biaya: sumTotals([...byProduct.values()]),
     retur: { count: returs.length, nilai: returs.reduce((s, r) => s + r.total, 0) },
     blast: { ...bt, rate: deliveryRate(bt) },
