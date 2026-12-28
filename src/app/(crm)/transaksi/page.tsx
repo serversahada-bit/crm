@@ -11,7 +11,7 @@ import { classifyChannel, isCancelled, normalizePhone, parseRupiah } from '@/lib
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { monthRange } from '@/lib/promoForm';
 import { buildWhere, EXPORT_MAX_DAYS, returRowIds, rowProductLabel, selectRows, TransaksiFilter } from '@/lib/transaksi';
-import { AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitDate, AutoSubmitSearch, AutoSubmitSelect } from '@/components/ShellControls';
 import { Empty, LoadingBlock, PageHeader, Pagination } from '@/components/ui';
 import { formatDate, formatNumber, formatRupiah } from '@/utils/formatters';
 
@@ -101,16 +101,16 @@ async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams>
           <span>Cari</span>
           <div className="input-icon">
             <Search size={15} />
-            <input className="input-text" name="q" defaultValue={q} placeholder="Kode booking, resi, nama, atau no. HP..." />
+            <AutoSubmitSearch name="q" defaultValue={q} placeholder="Kode booking, resi, nama, atau no. HP..." />
           </div>
         </label>
         <label className="field">
           <span>Dari tanggal</span>
-          <input className="input-text" type="date" name="dari" defaultValue={dari} min={START_DATE} />
+          <AutoSubmitDate name="dari" defaultValue={dari} min={START_DATE} />
         </label>
         <label className="field">
           <span>Sampai tanggal</span>
-          <input className="input-text" type="date" name="sampai" defaultValue={sampai} min={START_DATE} />
+          <AutoSubmitDate name="sampai" defaultValue={sampai} min={START_DATE} />
         </label>
         <label className="field">
           <span>Status</span>
@@ -121,9 +121,6 @@ async function Transaksi({ searchParams }: { searchParams: Promise<SearchParams>
             <option value="retur">Retur / gagal kirim (tracking)</option>
           </AutoSubmitSelect>
         </label>
-        <button type="submit" className="btn-primary-gradient">
-          Terapkan
-        </button>
       </Form>
 
       <div className="table-toolbar">

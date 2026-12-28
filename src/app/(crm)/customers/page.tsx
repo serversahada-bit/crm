@@ -15,7 +15,7 @@ import { listTeam } from '@/lib/pembagian';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { SEGMENTS } from '@/lib/rfm';
 import { Empty, LoadingBlock, PageHeader, Pagination, ProductSelect, SegmentBadge, StatusBadge } from '@/components/ui';
-import { AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSearch, AutoSubmitSelect } from '@/components/ShellControls';
 import { FilterPopup } from '@/components/FilterPopup';
 import { PageTabs } from '@/components/PageTabs';
 import { CUSTOMER_TABS } from './tabs';
@@ -82,7 +82,10 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
   const pageRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const exportHref = withParams('/api/export/customers', sp, { page: null, produk });
   // Form dipasang ulang tiap URL berubah supaya isi field ikut nilai filter terbaru (mis. setelah chip dihapus).
-  const formKey = new URLSearchParams(Object.entries(sp).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] : (v ?? ''))])).toString();
+  // Kecuali kata kunci cari: kolom itu menerapkan filter sambil diketik, jadi tidak boleh dipasang ulang (fokus hilang); nilainya disamakan sendiri.
+  const formKey = new URLSearchParams(
+    Object.entries(sp).flatMap(([k, v]) => (k === 'q' || k === 'page' ? [] : [[k, String(Array.isArray(v) ? v[0] : (v ?? ''))]])),
+  ).toString();
   const resetHref = withParams('/customers', sp, Object.fromEntries([...POPUP_PARAMS, 'page', 'baru'].map((k) => [k, null])));
   const optLabel = (opts: { value: string; label: string }[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
   const chipDefs: [string, string, Record<string, null>?][] = [
@@ -120,12 +123,9 @@ async function CustomerTable({ searchParams }: { searchParams: Promise<SearchPar
           <span>Cari</span>
           <div className="input-icon">
             <Search size={15} />
-            <input className="input-text" name="q" defaultValue={f.q} placeholder="Nama atau no. HP..." />
+            <AutoSubmitSearch name="q" defaultValue={f.q} placeholder="Nama atau no. HP..." />
           </div>
         </label>
-        <button type="submit" className="btn-primary-gradient">
-          Cari
-        </button>
         <ProductSelect value={produk} />
         <label className="field">
           <span>Urutkan</span>

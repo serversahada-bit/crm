@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Menu, Moon, Sun } from 'lucide-react';
 
 export function MobileNavToggle() {
@@ -60,6 +60,68 @@ export function AutoSubmitInput(props: React.InputHTMLAttributes<HTMLInputElemen
       {...props}
       className={`input-text ${props.className ?? ''}`}
       onChange={(e) => e.currentTarget.value && e.currentTarget.form?.requestSubmit()}
+    />
+  );
+}
+
+/** Jeda sebelum filter dikirim, supaya mengetik tanggal / kata kunci tidak memuat ulang di tiap huruf. */
+const AUTO_DELAY = 600;
+
+function useDebouncedSubmit() {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (form: HTMLFormElement | null, delay = AUTO_DELAY) => {
+    clearTimeout(timer.current);
+    if (!form) return;
+    if (delay <= 0) form.requestSubmit();
+    else timer.current = setTimeout(() => form.requestSubmit(), delay);
+  };
+}
+
+/**
+ * Input tanggal filter yang langsung menerapkan filter (tanpa tombol Terapkan).
+ * Dikirim setelah tanggal lengkap & tahunnya masuk akal, dengan jeda singkat agar mengetik tahun per digit tidak memicu muat ulang.
+ */
+export function AutoSubmitDate(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange'>) {
+  const submit = useDebouncedSubmit();
+  return (
+    <input
+      {...props}
+      type="date"
+      className={`input-text ${props.className ?? ''}`}
+      onChange={(e) => {
+        const el = e.currentTarget;
+        const v = el.value;
+        const ok = v ? /^(19|20)\d{2}-\d{2}-\d{2}$/.test(v) : !props.required;
+        submit(ok ? el.form : null);
+      }}
+    />
+  );
+}
+
+/** Kolom cari yang langsung menerapkan filter saat berhenti mengetik (Enter = langsung). */
+export function AutoSubmitSearch(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'defaultValue'> & { defaultValue?: string }) {
+  const submit = useDebouncedSubmit();
+  const ref = useRef<HTMLInputElement>(null);
+  const { defaultValue = '', ...rest } = props;
+  // Nilai dari URL bisa berubah dari luar (mis. chip filter dihapus); samakan bila kolom tidak sedang diketik.
+  useEffect(() => {
+    const el = ref.current;
+    if (el && document.activeElement !== el) el.value = defaultValue;
+  }, [defaultValue]);
+  return (
+    <input
+      {...rest}
+      ref={ref}
+      defaultValue={defaultValue}
+      className={`input-text ${props.className ?? ''}`}
+      onChange={(e) => submit(e.currentTarget.form)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit(e.currentTarget.form, 0);
+        }
+      }}
     />
   );
 }

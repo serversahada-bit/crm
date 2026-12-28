@@ -4,9 +4,10 @@ import type { SearchParams } from '@/lib/params';
 import { DateRange, rangePresets } from '@/lib/range';
 import { formatDate } from '@/utils/formatters';
 import { RangePresetSelect } from './RangePresetSelect';
+import { AutoSubmitDate } from './ShellControls';
 
 /**
- * Baris filter ringkas (satu kartu, satu baris): Periode cepat, Dari, Sampai, Terapkan, lalu filter lain halaman (children)
+ * Baris filter ringkas (satu kartu, satu baris): Periode cepat, Dari, Sampai (langsung diterapkan saat diganti), lalu filter lain halaman (children)
  * dan Reset. Parameter lain di URL ikut dipertahankan (kecuali `drop`). Export di halaman mengikuti rentang yang sama.
  */
 export function RangeFilter({
@@ -51,15 +52,12 @@ export function RangeFilter({
         </label>
         <label className="field range-date">
           <span>Dari tanggal</span>
-          <input className="input-text" type="date" name="dari" defaultValue={range.dari} key={`d${range.dari}`} required />
+          <AutoSubmitDate name="dari" defaultValue={range.dari} key={`d${range.dari}`} required />
         </label>
         <label className="field range-date">
           <span>Sampai tanggal</span>
-          <input className="input-text" type="date" name="sampai" defaultValue={range.sampai} key={`s${range.sampai}`} required />
+          <AutoSubmitDate name="sampai" defaultValue={range.sampai} key={`s${range.sampai}`} required />
         </label>
-        <button type="submit" className="btn-apply">
-          Terapkan
-        </button>
       </Form>
       {children && <div className="range-extra">{children}</div>}
       <Link className="range-reset" href={path} title="Kembalikan semua filter ke awal">

@@ -12,7 +12,7 @@ import { RangeFilter } from '@/components/RangeFilter';
 import { DEFAULT_PRODUCT_FILTER, PRODUCT_FILTERS } from '@/lib/normalize';
 import { intParam, param, SearchParams, withParams } from '@/lib/params';
 import { acquisitionChannels, cityStats, CityStat } from '@/lib/summary';
-import { AutoSubmitSelect } from '@/components/ShellControls';
+import { AutoSubmitSearch, AutoSubmitSelect } from '@/components/ShellControls';
 import { Empty, Kpi, LoadingBlock, PageHeader, Pagination, ProductSelect } from '@/components/ui';
 import { formatCompactRupiah, formatNumber, formatPercent, formatRupiah } from '@/utils/formatters';
 
@@ -93,7 +93,7 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
             <span>Cari kota</span>
             <div className="input-icon">
               <Search size={15} />
-              <input className="input-text" name="q" defaultValue={param(sp, 'q')} placeholder="mis. Bekasi, Semarang..." />
+              <AutoSubmitSearch name="q" defaultValue={param(sp, 'q')} placeholder="mis. Bekasi, Semarang..." />
             </div>
           </label>
           <label className="field">
@@ -117,9 +117,6 @@ async function Kota({ searchParams }: { searchParams: Promise<SearchParams> }) {
               ))}
             </AutoSubmitSelect>
           </label>
-          <button type="submit" className="btn-primary-gradient">
-            Terapkan
-          </button>
         </Form>
       </RangeFilter>
 
