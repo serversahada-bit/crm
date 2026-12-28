@@ -4,7 +4,7 @@ import type { Dataset, Order } from './dataset';
 import { CHANNEL_CRM, ProductCode } from './normalize';
 
 export type Tim = 'CRM' | 'CSO';
-export const timOf = (o: Order): Tim => (o.channel === CHANNEL_CRM ? 'CRM' : 'CSO');
+export const timOf = (o: { channel: string }): Tim => (o.channel === CHANNEL_CRM ? 'CRM' : 'CSO');
 
 /** Pembelian ke berapa (0 = customer baru, 1 = RO 1, 2 = RO 2, ...) untuk tiap order, dihitung per hari beli. */
 const roCache = new WeakMap<Dataset, Map<Order, number>>();
@@ -45,37 +45,33 @@ export interface CsCapaian {
   byKey: Map<string, Capaian>; // per tanggal (YYYY-MM-DD) atau per bulan (YYYY-MM)
 }
 
+/** Order yang dihitung capaian: order sukses (Order) atau order retur / gagal kirim (ReturOrder). */
+export type CapOrder = Pick<Order, 'date' | 'day' | 'phone' | 'product' | 'qty' | 'total' | 'cs' | 'channel'>;
+
+/** Pembelian ke berapa untuk order retur: jumlah hari beli (order sukses) customer itu sebelum tanggal order retur. */
+function roOfRetur(ds: Dataset, o: CapOrder): number {
+  const days = new Set<number>();
+  for (const x of ds.ordersByPhone.get(o.phone) ?? []) if (x.day < o.day) days.add(x.day);
+  return days.size;
+}
+
 /**
  * Capaian per CS untuk order tanggal from..to. `keyOf` menentukan pengelompokan waktu (hari / bulan).
  * Beberapa order 1 customer di hari yang sama oleh CS yang sama = 1 closing.
- * `codes` = filter produk. Order bundling beda produk: box & omset dihitung dari bagian produk yang difilter,
- * closing hanya di produk utama order (produk dengan omset terbesar).
+ * Sama dengan sheet Sales: order retur / gagal kirim tetap dihitung, dan produk = produk pertama order (barang_1).
  */
 export function capaianPerCs(
   ds: Dataset,
   from: string,
   to: string,
-  keyOf: (o: Order) => string,
-  filter: (o: Order) => boolean = () => true,
-  codes: ProductCode[] | null = null,
+  keyOf: (o: CapOrder) => string,
+  filter: (o: CapOrder) => boolean = () => true,
 ): CsCapaian[] {
   const ro = roIndex(ds);
   const result = new Map<string, CsCapaian>();
   const seen = new Set<string>();
-  for (const o of ds.orders) {
-    if (o.date < from || o.date > to || o.cs === '-' || !filter(o)) continue;
-    let qty = o.qty;
-    let omset = o.total;
-    let main = true;
-    if (codes) {
-      if (o.parts) {
-        const inside = o.parts.filter((p) => codes.includes(p.product));
-        if (!inside.length) continue;
-        qty = inside.reduce((s, p) => s + p.qty, 0);
-        omset = inside.reduce((s, p) => s + p.omset, 0);
-        main = codes.includes(o.product);
-      } else if (!codes.includes(o.product)) continue;
-    }
+  const add = (o: CapOrder, n: number) => {
+    if (o.date < from || o.date > to || o.cs === '-' || !filter(o)) return;
     const tim = timOf(o);
     const id = `${tim}|${o.cs}`;
     let row = result.get(id);
@@ -84,21 +80,21 @@ export function capaianPerCs(
     let c = row.byKey.get(key);
     if (!c) row.byKey.set(key, (c = emptyCapaian()));
     for (const target of [c, row.total]) {
-      target.qty += qty;
-      target.omset += omset;
+      target.qty += o.qty;
+      target.omset += o.total;
     }
-    if (!main) continue; // bagian produk tambahan dari order bundling: tanpa closing
     const buyer = `${id}|${o.date}|${o.phone}`;
-    if (seen.has(buyer)) continue;
+    if (seen.has(buyer)) return;
     seen.add(buyer);
-    const n = ro.get(o) ?? 0;
     for (const target of [c, row.total]) {
       target.closing++;
       if (n === 0) target.baru++;
       else if (n === 1) target.ro1++;
       else target.ro2++;
     }
-  }
+  };
+  for (const o of ds.orders) add(o, ro.get(o) ?? 0);
+  for (const r of ds.returns) if (r.date >= from && r.date <= to) add(r, roOfRetur(ds, r));
   return [...result.values()].sort((a, b) => a.tim.localeCompare(b.tim) || b.total.qty - a.total.qty);
 }
 
@@ -108,4 +104,4 @@ export function capaianPerCs(
  */
 export const csKey = (name: string) => name.toLowerCase().match(/[a-z]+/)?.[0] ?? '';
 
-export const productFilter = (codes: ProductCode[] | null) => (o: Order) => !codes || codes.includes(o.product);
+export const productFilter = (codes: ProductCode[] | null) => (o: { product: ProductCode }) => !codes || codes.includes(o.product);

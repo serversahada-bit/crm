@@ -1,26 +1,15 @@
 // Order CRM (repeat order) per bulan langsung dari data_transaksi, lengkap dengan biaya promo per order:
 // diskon ongkir (kolom diskon = ongkir + fee COD yang ditanggung), cashback (keterangan "CASHBACK 10000") dan
 // hadiah / free produk (kolom hadiah, "1_Nama;").
-// Dipakai halaman otomatis: Omset & Promo Harian, Performa Blast CRM.
+// Dipakai halaman otomatis: Omset & Promo Harian, Performa Blast CRM, Data Final.
+// Aturan sama dengan sheet Sales (tab Soscom): tanggal = time_stamp (kolom Timestamp), produk = barang_1
+// (product_name_1st, seluruh omset order ikut produk pertama), dan order retur / gagal kirim tetap dihitung
+// (ditandai `retur` supaya bisa ditampilkan terpisah).
 import type { RowDataPacket } from 'mysql2';
 import { CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX } from './config';
 import type { Dataset } from './dataset';
 import { sourcePool } from './db';
-import {
-  BUNDLE_COLUMNS_SQL,
-  classifyChannel,
-  classifyProduct,
-  CHANNEL_CRM,
-  cleanText,
-  isCancelled,
-  normalizePhone,
-  parseQty,
-  parseRupiah,
-  ProductCode,
-  ProductPart,
-  splitBundle,
-  titleCase,
-} from './normalize';
+import { classifyChannel, classifyProduct, CHANNEL_CRM, cleanText, isCancelled, normalizePhone, parseQty, parseRupiah, ProductCode, titleCase } from './normalize';
 
 export interface GiftItem {
   name: string;
@@ -31,11 +20,9 @@ export interface GiftItem {
 export interface CrmOrder {
   date: string; // YYYY-MM-DD
   phone: string; // '' bila no. HP tidak valid
-  product: ProductCode; // produk utama (bundling: produk dengan omset terbesar)
-  parts: ProductPart[] | null; // rincian per produk bila order bundling beda produk, selain itu null
-  /** Bagian produk tambahan dari order bundling (lihat splitByProduct): hanya omset & box, bukan order / closing. */
-  extra?: boolean;
+  product: ProductCode; // produk pertama order (barang_1), sama dengan product_name_1st di sheet Sales
   cs: string;
+  retur: boolean; // paket retur / gagal kirim (tracking atau sheet retur FF); tetap dihitung, sama dengan sheet Sales
   omset: number;
   qty: number;
   ongkir: number; // ongkir order
@@ -80,7 +67,8 @@ function isNonCustomer(cs: string): boolean {
 const cache = globalThis as unknown as { crmOrdersMonth?: Map<string, { at: number; rows: CrmOrder[] }> };
 
 /**
- * Order CRM sukses (tanpa batal, retur / gagal kirim, marketplace, non-customer) pada rentang tanggal from..to.
+ * Order CRM pada rentang tanggal from..to, tanpa order batal, marketplace, dan non-customer. Order retur / gagal kirim
+ * tetap ikut (retur = true), sama dengan sheet Sales.
  * Disimpan di memori selama CACHE_TTL_MS per rentang.
  */
 export async function loadCrmOrders(ds: Dataset, from: string, to: string): Promise<CrmOrder[]> {
@@ -91,7 +79,7 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
 
   const [rows] = await sourcePool.query<RowDataPacket[]>(
     `SELECT time_stamp, contack, barang, barang_1, LEFT(isi_paket, 40) AS isi, LEFT(keterangan, 60) AS ket, tipe_pembayaran, adv, ro, cs,
-            total_harga, jumlah, jumlah_1, ${BUNDLE_COLUMNS_SQL}, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah,
+            total_harga, jumlah, jumlah_1, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah,
             IF(keterangan LIKE '%cash%back%', SUBSTRING(keterangan, LOCATE('CASH', UPPER(keterangan)), 40), '') AS cashback_note
        FROM data_transaksi
       WHERE time_stamp >= ? AND time_stamp < DATE_ADD(?, INTERVAL 1 DAY) AND adv LIKE 'CRM%'`,
@@ -99,21 +87,18 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
   );
   const out: CrmOrder[] = [];
   for (const r of rows) {
-    if (isCancelled(r.status) || (r.resi && ds.failedDeliveries.has(r.resi))) continue;
+    if (isCancelled(r.status)) continue;
     if (classifyChannel(r.ket, r.tipe_pembayaran, r.adv, r.ro) !== CHANNEL_CRM) continue;
     const cs = cleanText(r.cs) ? titleCase(cleanText(r.cs)) : '-';
     if (isNonCustomer(cs)) continue;
-    const omset = parseRupiah(r.total_harga);
-    const qty = parseQty(r.jumlah ?? r.jumlah_1);
-    const parts = splitBundle(r, omset, qty);
     out.push({
       date: String(r.time_stamp).slice(0, 10),
       phone: normalizePhone(r.contack) ?? '',
-      product: parts?.[0].product ?? classifyProduct(r as { barang_1: string; barang: string; isi: string; ket: string }),
-      parts,
+      product: classifyProduct(r as { barang_1: string; barang: string; isi: string; ket: string }),
       cs,
-      omset,
-      qty,
+      retur: !!r.resi && ds.failedDeliveries.has(r.resi),
+      omset: parseRupiah(r.total_harga),
+      qty: parseQty(r.jumlah ?? r.jumlah_1),
       ongkir: num(r.ongkir),
       fee: num(r.fee),
       diskon: num(r.diskon),
@@ -138,27 +123,12 @@ export interface DayTotals {
   cashbackOrders: number;
   freeProduk: number; // pcs
   hadiah: number; // pcs merchandise
+  retur: number; // order retur / gagal kirim (sudah termasuk di orders & omset)
+  returOmset: number; // omset order retur (omset bersih = omset - returOmset)
 }
 
 export function emptyTotals(): DayTotals {
-  return { orders: 0, closing: 0, qty: 0, omset: 0, diskon: 0, ongkir: 0, fee: 0, cashback: 0, cashbackOrders: 0, freeProduk: 0, hadiah: 0 };
-}
-
-/**
- * Untuk laporan per produk: order bundling beda produk dipecah. Produk utama membawa order, closing, biaya promo &
- * hadiah dengan omset & box bagiannya sendiri; produk lain jadi baris `extra` yang hanya membawa omset & box.
- * Order biasa tidak berubah, dan total semua produk tetap sama dengan sebelum dipecah.
- */
-export function splitByProduct(orders: CrmOrder[]): CrmOrder[] {
-  if (!orders.some((o) => o.parts)) return orders;
-  return orders.flatMap((o) => {
-    if (!o.parts) return [o];
-    const [main, ...rest] = o.parts;
-    return [
-      { ...o, product: main.product, omset: main.omset, qty: main.qty },
-      ...rest.map((p) => ({ ...o, product: p.product, omset: p.omset, qty: p.qty, extra: true, diskon: 0, ongkir: 0, fee: 0, cashback: 0, gifts: [] })),
-    ];
-  });
+  return { orders: 0, closing: 0, qty: 0, omset: 0, diskon: 0, ongkir: 0, fee: 0, cashback: 0, cashbackOrders: 0, freeProduk: 0, hadiah: 0, retur: 0, returOmset: 0 };
 }
 
 /** Jumlahkan order per kunci (mis. tanggal, atau tanggal|produk). Closing = no. HP unik per kunci. */
@@ -169,11 +139,6 @@ export function totalsBy(orders: CrmOrder[], keyOf: (o: CrmOrder) => string): Ma
     const key = keyOf(o);
     let t = map.get(key);
     if (!t) map.set(key, (t = emptyTotals()));
-    if (o.extra) {
-      t.qty += o.qty;
-      t.omset += o.omset;
-      return;
-    }
     t.orders++;
     const buyer = `${key}|${o.phone || `#${i}`}`; // order tanpa no. HP valid dihitung sendiri-sendiri
     if (!seen.has(buyer)) {
@@ -187,6 +152,10 @@ export function totalsBy(orders: CrmOrder[], keyOf: (o: CrmOrder) => string): Ma
     t.fee += o.fee;
     t.cashback += o.cashback;
     if (o.cashback) t.cashbackOrders++;
+    if (o.retur) {
+      t.retur++;
+      t.returOmset += o.omset;
+    }
     for (const g of o.gifts) {
       if (g.product) t.freeProduk += g.qty;
       else t.hadiah += g.qty;

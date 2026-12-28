@@ -4,7 +4,7 @@ import type { RowDataPacket } from 'mysql2';
 import { listRange as listBlasts } from './blasting';
 import { deliveryRate, sumBlast } from './blastingForm';
 import { Capaian, capaianPerCs, csKey, emptyCapaian } from './capaian';
-import { DayTotals, emptyTotals, loadCrmOrders, splitByProduct, sumTotals, totalsBy } from './crmOrders';
+import { DayTotals, emptyTotals, loadCrmOrders, sumTotals, totalsBy } from './crmOrders';
 import { Dataset, getView } from './dataset';
 import { nowWib, pool } from './db';
 import type { DocBlock } from './docx';
@@ -194,9 +194,8 @@ export async function finalReport(ds: Dataset, period: FinalPeriod): Promise<Fin
   if (others.now.closing || others.prev.closing) perCs.push({ cs: 'Lainnya (di luar Tim CRM)', ...others, targetBox: null, targetAlamat: null });
   perCs.sort((a, b) => b.now.qty - a.now.qty);
 
-  // Order bundling beda produk dipecah: omset & box ke produknya masing-masing, order & closing di produk utama.
-  const byProduct = totalsBy(splitByProduct(orders), (o) => reportProductOf(o.product));
-  const returs = ds.returns.filter((r) => r.channel.startsWith('CRM') && r.date >= period.from && r.date <= period.to);
+  const byProduct = totalsBy(orders, (o) => reportProductOf(o.product));
+  const biaya = sumTotals([...byProduct.values()]);
   const bt = sumBlast(blasts);
 
   const overlapping = campaigns.filter((c) => c.mulai <= period.to && (!c.selesai || c.selesai >= period.from));
@@ -225,9 +224,10 @@ export async function finalReport(ds: Dataset, period: FinalPeriod): Promise<Fin
     prev: sumFor(capPrev, () => true),
     team: teamTarget,
     perCs,
-    perProduct: REPORT_PRODUCTS.map((r) => ({ code: r.code, t: byProduct.get(r.code) ?? emptyTotals() })).filter((r) => r.t.orders || r.t.omset),
-    biaya: sumTotals([...byProduct.values()]),
-    retur: { count: returs.length, nilai: returs.reduce((s, r) => s + r.total, 0) },
+    perProduct: REPORT_PRODUCTS.map((r) => ({ code: r.code, t: byProduct.get(r.code) ?? emptyTotals() })).filter((r) => r.t.orders),
+    biaya,
+    // Order retur sudah termasuk di omset & order (sama dengan sheet Sales); di sini ditampilkan terpisah.
+    retur: { count: biaya.retur, nilai: biaya.returOmset },
     blast: { ...bt, rate: deliveryRate(bt) },
     campaigns: campaignRows,
   };
@@ -262,7 +262,7 @@ function highlights(r: FinalReport): string[] {
   if (top) out.push(`CRM dengan box terbanyak: ${top.cs} (${n(top.now.qty)} box, ${n(top.now.closing)} alamat).`);
   const topProduct = [...r.perProduct].sort((a, b) => b.t.omset - a.t.omset)[0];
   if (topProduct) out.push(`Produk terbesar: ${reportProductLabel(topProduct.code)} (${pctOf(topProduct.t.omset, r.biaya.omset)} omset).`);
-  if (r.retur.count) out.push(`${n(r.retur.count)} order retur / gagal kirim (${rp(r.retur.nilai)}), ${pctOf(r.retur.count, r.retur.count + r.biaya.orders)} dari order CRM.`);
+  if (r.retur.count) out.push(`${n(r.retur.count)} order retur / gagal kirim (${rp(r.retur.nilai)}), ${pctOf(r.retur.count, r.biaya.orders)} dari order CRM, sudah termasuk di omset; omset bersih ${rp(r.biaya.omset - r.retur.nilai)}.`);
   return out;
 }
 
@@ -360,7 +360,7 @@ export function finalBlocks(r: FinalReport): DocBlock[] {
   blocks.push({
     kind: 'para',
     text: r.retur.count
-      ? `${n(r.retur.count)} order CRM retur / gagal kirim senilai ${rp(r.retur.nilai)} (${pctOf(r.retur.count, r.retur.count + b.orders)} dari order CRM). Order ini tidak dihitung sebagai omset.`
+      ? `${n(r.retur.count)} order CRM retur / gagal kirim senilai ${rp(r.retur.nilai)} (${pctOf(r.retur.count, b.orders)} dari order CRM). Sama dengan sheet Sales, order ini tetap dihitung di omset; omset bersih setelah retur ${rp(b.omset - r.retur.nilai)}.`
       : 'Tidak ada order CRM yang retur / gagal kirim pada periode ini.',
   });
 
@@ -388,7 +388,7 @@ export function finalBlocks(r: FinalReport): DocBlock[] {
   blocks.push({
     kind: 'para',
     text:
-      `Sumber: data order CRM (data_transaksi) per ${formatDate(r.dataPer)}, tanpa order batal, retur / gagal kirim, marketplace, dan non-customer. ` +
+      `Sumber: data order CRM (data_transaksi) per ${formatDate(r.dataPer)}, tanpa order batal, marketplace, dan non-customer; order retur / gagal kirim tetap dihitung seperti sheet Sales. ` +
       `Pembanding: ${p.prevLabel}${p.partial ? ' (sepanjang hari yang sama, karena periode ini masih berjalan)' : ''}.`,
     muted: true,
   });

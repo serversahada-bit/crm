@@ -1,7 +1,7 @@
 // Laporan harian otomatis dari data (tanpa input manual): Omset & Promo, Performa Blast.
 // Halaman dan export Excel memakai fungsi yang sama agar angkanya selalu sama.
 import { listRange as listBlasts } from './blasting';
-import { CrmOrder, DayTotals, emptyTotals, loadCrmOrders, splitByProduct, sumTotals, totalsBy } from './crmOrders';
+import { CrmOrder, DayTotals, emptyTotals, loadCrmOrders, sumTotals, totalsBy } from './crmOrders';
 import type { Dataset } from './dataset';
 import type { ProductCode } from './normalize';
 import { loadCosRange } from './progresSheet';
@@ -99,8 +99,7 @@ export async function promoReport(ds: Dataset, range: DateRange, produk: string,
   const month = rangeLabel(range);
   const [allOrders, cosAll] = await Promise.all([loadCrmOrders(ds, from, until), loadCosRange(from, until)]);
   // CS: hanya order miliknya; angka sales promo dari file Progres (tingkat tim) tidak ditampilkan.
-  // Order bundling beda produk dipecah agar omset & box masuk ke produknya masing-masing.
-  const orders = splitByProduct(own ? allOrders.filter(own.order) : allOrders);
+  const orders = own ? allOrders.filter(own.order) : allOrders;
   const cos = own ? new Map() : cosAll;
   const inScope = (o: CrmOrder) => !produk || reportProductOf(o.product) === produk;
   const scoped = orders.filter(inScope);
@@ -120,7 +119,7 @@ export async function promoReport(ds: Dataset, range: DateRange, produk: string,
       code: r.code,
       t: byProduct.get(r.code) ?? emptyTotals(),
       salesPromotion: dates.reduce((s, d) => s + spOf(d, r.code), 0),
-    })).filter((r) => r.t.orders || r.t.omset || r.salesPromotion),
+    })).filter((r) => r.t.orders || r.salesPromotion),
     gifts: giftRekap(scoped),
   };
 }
@@ -135,6 +134,9 @@ export function promoReportSheet(r: PromoReport): XlsxSheet {
       { header: 'Closing', width: 9, money: true },
       { header: 'Box', width: 9, money: true },
       { header: 'Omset', width: 14, money: true },
+      { header: 'Retur (order)', width: 9, money: true },
+      { header: 'Retur (Rp)', width: 13, money: true },
+      { header: 'Omset Bersih', width: 14, money: true },
       { header: 'Ongkir', width: 13, money: true },
       { header: 'Biaya Penanganan COD', width: 13, money: true },
       { header: 'Voucher Ongkir', width: 14, money: true },
@@ -150,6 +152,9 @@ export function promoReportSheet(r: PromoReport): XlsxSheet {
       d.t.closing,
       d.t.qty,
       d.t.omset,
+      d.t.retur,
+      d.t.returOmset,
+      d.t.omset - d.t.returOmset,
       d.t.ongkir,
       d.t.fee,
       d.t.diskon,
@@ -211,7 +216,7 @@ export async function blastReport(ds: Dataset, range: DateRange, produk: string,
   const until = untilOf(range);
   const month = rangeLabel(range);
   const [allOrders, allBlasts] = await Promise.all([loadCrmOrders(ds, from, until), listBlasts(from, until)]);
-  const orders = splitByProduct(own ? allOrders.filter(own.order) : allOrders);
+  const orders = own ? allOrders.filter(own.order) : allOrders;
   const blasts = own ? allBlasts.filter((b) => own.cs(b.cs)) : allBlasts;
   const scopedOrders = orders.filter((o) => !produk || reportProductOf(o.product) === produk);
   const scopedBlasts = blasts.filter((b) => !produk || blastProductOf(b.produk) === produk);
@@ -234,7 +239,7 @@ export async function blastReport(ds: Dataset, range: DateRange, produk: string,
       code: r.code,
       data: blasts.filter((b) => blastProductOf(b.produk) === r.code).reduce((s, b) => s + b.terblast, 0),
       t: byProduct.get(r.code) ?? emptyTotals(),
-    })).filter((r) => r.data || r.t.orders || r.t.omset),
+    })).filter((r) => r.data || r.t.orders),
   };
 }
 

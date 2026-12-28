@@ -17,7 +17,7 @@ export default function PromoPage({ searchParams }: { searchParams: Promise<Sear
     <>
       <PageHeader
         title="Omset & Promo Harian"
-        description="Otomatis dari data transaksi order CRM (tanpa input): omset, closing, box, ongkir, biaya penanganan COD, voucher ongkir, cashback, free produk, dan hadiah per hari. Order batal, retur, dan marketplace tidak dihitung."
+        description="Otomatis dari data transaksi order CRM (tanpa input): omset, closing, box, ongkir, biaya penanganan COD, voucher ongkir, cashback, free produk, dan hadiah per hari. Angka sama dengan sheet Sales (tab Soscom): tanggal order (Timestamp), produk = produk pertama order (product_name_1st), dan order retur tetap dihitung (ditampilkan juga di kolom Retur & Omset bersih). Order batal dan marketplace tidak dihitung."
       />
       <Suspense fallback={<LoadingBlock label="Menghitung omset & promo..." />}>
         <Promo searchParams={searchParams} />
@@ -63,7 +63,9 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
       </RangeFilter>
 
       <div className="stats-grid">
-        <Kpi label="Omset CRM" value={formatCompactRupiah(t.omset)} hint={`${formatNumber(t.closing)} closing · ${formatNumber(t.qty)} box`} icon={Wallet} />
+        <Kpi label="Omset CRM" value={formatCompactRupiah(t.omset)} hint={`${formatNumber(t.closing)} closing · ${formatNumber(t.qty)} box · retur ${formatNumber(t.retur)} order ${formatCompactRupiah(t.returOmset)} · bersih ${formatCompactRupiah(t.omset - t.returOmset)}`}
+          icon={Wallet}
+        />
         <Kpi
           label="Ongkir + Penanganan"
           value={formatCompactRupiah(kirim)}
@@ -97,6 +99,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                   <th className="num">Closing</th>
                   <th className="num">Box</th>
                   <th className="num">Omset</th>
+                  <th className="num" title="Order retur / gagal kirim, sudah termasuk di omset (sama dengan sheet Sales)">Retur</th>
+                  <th className="num" title="Omset dikurangi order retur">Omset bersih</th>
                   <th className="num">Ongkir</th>
                   <th className="num">Biaya penanganan</th>
                   <th className="num">Voucher ongkir</th>
@@ -117,6 +121,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                     <td className="num">{formatNumber(p.t.closing)}</td>
                     <td className="num">{formatNumber(p.t.qty)}</td>
                     <td className="num nowrap">{formatRupiah(p.t.omset)}</td>
+                    <td className="num nowrap">{p.t.retur ? `${formatRupiah(p.t.returOmset)} (${formatNumber(p.t.retur)})` : dash(0)}</td>
+                    <td className="num nowrap">{formatRupiah(p.t.omset - p.t.returOmset)}</td>
                     <td className="num nowrap">{formatRupiah(p.t.ongkir)}</td>
                     <td className="num nowrap">{dash(p.t.fee, formatRupiah)}</td>
                     <td className="num nowrap">{formatRupiah(p.t.diskon)}</td>
@@ -153,6 +159,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                 <th className="num">Closing</th>
                 <th className="num">Box</th>
                 <th className="num">Omset</th>
+                <th className="num" title="Order retur / gagal kirim, sudah termasuk di omset (sama dengan sheet Sales)">Retur</th>
+                <th className="num" title="Omset dikurangi order retur">Omset bersih</th>
                 <th className="num">Ongkir</th>
                 <th className="num">Biaya penanganan</th>
                 <th className="num">Voucher ongkir</th>
@@ -171,6 +179,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                   <td className="num">{dash(d.t.closing)}</td>
                   <td className="num">{dash(d.t.qty)}</td>
                   <td className="num nowrap">{dash(d.t.omset, formatRupiah)}</td>
+                  <td className="num nowrap">{d.t.retur ? `${formatRupiah(d.t.returOmset)} (${formatNumber(d.t.retur)})` : dash(0)}</td>
+                  <td className="num nowrap">{dash(d.t.omset - d.t.returOmset, formatRupiah)}</td>
                   <td className="num nowrap">{dash(d.t.ongkir, formatRupiah)}</td>
                   <td className="num nowrap">{dash(d.t.fee, formatRupiah)}</td>
                   <td className="num nowrap">{dash(d.t.diskon, formatRupiah)}</td>
@@ -189,6 +199,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
                 <td className="num">{formatNumber(t.closing)}</td>
                 <td className="num">{formatNumber(t.qty)}</td>
                 <td className="num nowrap">{formatRupiah(t.omset)}</td>
+                <td className="num nowrap">{`${formatRupiah(t.returOmset)} (${formatNumber(t.retur)})`}</td>
+                <td className="num nowrap">{formatRupiah(t.omset - t.returOmset)}</td>
                 <td className="num nowrap">{formatRupiah(t.ongkir)}</td>
                 <td className="num nowrap">{formatRupiah(t.fee)}</td>
                 <td className="num nowrap">{formatRupiah(t.diskon)}</td>
@@ -209,7 +221,8 @@ async function Promo({ searchParams }: { searchParams: Promise<SearchParams> }) 
         <code>diskon</code> (potongan ongkir + biaya penanganan yang ditanggung perusahaan, jadi biaya penanganan yang ditanggung sudah termasuk di
         voucher). % ditanggung = voucher ÷ (ongkir + biaya penanganan); sisanya dibayar customer. Cashback diambil dari catatan
         &quot;CASHBACK 10000&quot; di kolom <code>keterangan</code>; harganya sudah dipotong, jadi omset sudah bersih dari cashback. Free produk & hadiah dihitung dari kolom{' '}
-        <code>hadiah</code> (mis. &quot;1_Gamamilk Plus Eco; 1_Toples CRM&quot;) dalam pcs. Closing = no. HP unik per hari.
+        <code>hadiah</code> (mis. &quot;1_Gamamilk Plus Eco; 1_Toples CRM&quot;) dalam pcs. Closing = no. HP unik per hari. Retur = paket retur / gagal kirim
+        (data tracking ekspedisi + sheet retur FF), tetap dihitung di omset seperti sheet Sales; angka di kurung = jumlah order.
       </p>
     </>
   );

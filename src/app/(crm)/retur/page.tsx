@@ -30,7 +30,7 @@ export default function ReturPage({ searchParams }: { searchParams: Promise<Sear
     <>
       <PageHeader
         title="Customer Retur"
-        description="Order yang paketnya retur atau gagal kirim menurut data tracking ekspedisi dan sheet retur admin / FF. Order ini tidak dihitung sebagai pembelian, sehingga tidak menambah jumlah customer baru, total customer, maupun omzet. CS mencatat hasil follow-up langsung di daftar bawah."
+        description="Order yang paketnya retur atau gagal kirim menurut data tracking ekspedisi dan sheet retur admin / FF. Order ini tidak dihitung sebagai pembelian, sehingga tidak menambah jumlah customer baru, total customer, maupun omzet di analisa customer. Di laporan omset (Omset & Promo, Performa Blast, Progres, Data Final) order retur tetap dihitung, sama dengan sheet Sales. CS mencatat hasil follow-up langsung di daftar bawah."
       />
       <Suspense fallback={<LoadingBlock />}>
         <Retur searchParams={searchParams} />

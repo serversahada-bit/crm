@@ -35,8 +35,8 @@ export interface Order {
   name: string;
   kota: string;
   provinsi: string;
-  product: ProductCode; // produk utama (bundling: produk dengan omset terbesar)
-  parts: ProductPart[] | null; // rincian per produk bila order bundling beda produk (mis. Gamamilk + Gamamilk Plus)
+  product: ProductCode; // produk pertama order (barang_1), sama dengan product_name_1st di sheet Sales
+  parts: ProductPart[] | null; // isi order bundling beda produk (mis. Gamamilk + Gamamilk Plus), hanya untuk label
   qty: number;
   total: number;
   cs: string;
@@ -53,6 +53,7 @@ export interface ReturOrder {
   name: string;
   kota: string;
   product: ProductCode;
+  qty: number;
   total: number;
   cs: string;
   channel: string;
@@ -158,8 +159,7 @@ export function monthLabel(month: number): string {
   return `${MONTHS_ID[month % 12]} ${Math.floor(month / 12)}`;
 }
 
-function productOf(row: RowDataPacket, date: string, parts: ProductPart[] | null = null): ProductCode {
-  if (parts) return parts[0].product;
+function productOf(row: RowDataPacket, date: string): ProductCode {
   const product = classifyProduct(row as { barang_1: string; barang: string; isi: string; ket: string });
   return product === 'LAIN' && date < ASSUME_GAMAMILK_BEFORE ? 'GM' : product;
 }
@@ -297,7 +297,8 @@ async function loadFromDb(): Promise<Dataset> {
           phone,
           name: cleanText(row.first_name),
           kota: intern(cleanText(row.kota)),
-          product: productOf(row, date, parts),
+          product: productOf(row, date),
+          qty,
           total,
           cs,
           channel,
@@ -325,7 +326,7 @@ async function loadFromDb(): Promise<Dataset> {
       name: cleanText(row.first_name),
       kota: intern(cleanText(row.kota)),
       provinsi: intern(cleanText(row.provinsi)),
-      product: productOf(row, date, parts),
+      product: productOf(row, date),
       parts,
       qty,
       total,

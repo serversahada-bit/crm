@@ -31,7 +31,7 @@ export default function CustomerDetailPage({
   );
 }
 
-type HistoryRow = (Order & { retur?: undefined }) | (ReturOrder & { qty?: undefined; retur: true });
+type HistoryRow = (Order & { retur?: undefined }) | (ReturOrder & { parts?: undefined; retur: true });
 
 /** Order sukses + order retur / gagal kirim, terbaru di atas. */
 function history(ds: Dataset, phone: string): HistoryRow[] {
