@@ -91,9 +91,11 @@ async function TargetTim({ month }: { month: string }) {
   const r = await growthReport(await getDataset(), tahun);
   const team = r.team[m];
   const prevTeamBox = m === 0 ? r.prevDecemberTeam : r.team[m - 1].qty;
+  // Sama dengan Pertumbuhan Tim: anggota aktif + CS yang punya order / target di bulan ini.
+  const rows = r.rows.filter((row) => row.aktif || row.months[m].qty > 0 || row.months[m].targetBox !== null || row.months[m].targetAlamat !== null);
   const members = [
     { cs: TEAM_TARGET_CS, label: 'Target tim (keseluruhan)', targetAlamat: r.teamTargets[m].targetAlamat, targetBox: r.teamTargets[m].targetBox, lastBox: prevTeamBox },
-    ...r.rows.map((row) => ({
+    ...rows.map((row) => ({
       cs: row.cs,
       targetAlamat: row.months[m].targetAlamat,
       targetBox: row.months[m].targetBox,
@@ -126,7 +128,7 @@ async function TargetTim({ month }: { month: string }) {
             </tr>
           </thead>
           <tbody>
-            {r.rows.map((row) => {
+            {rows.map((row) => {
               const c = row.months[m];
               return (
                 <tr key={row.cs}>

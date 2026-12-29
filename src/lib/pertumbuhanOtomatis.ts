@@ -1,7 +1,10 @@
-// Pertumbuhan tim CRM otomatis: capaian per anggota tim CRM per bulan dari order CRM; target bulanan diisi manual
-// (crm_pertumbuhan_tim). Hanya anggota aktif Tim CRM (menu Pembagian CRM); variasi nama satu orang digabung (csKey).
+// Pertumbuhan tim CRM otomatis: capaian per CS per bulan dari order CRM; target bulanan diisi manual
+// (crm_pertumbuhan_tim). Yang dihitung hanya CS Tim CRM (lihat crmRoster), termasuk yang sekarang sudah
+// nonaktif / keluar; order CRM yang diinput CS akuisisi (mis. Kiky, Intan) tidak ikut. Variasi nama digabung (csKey).
+import type { RowDataPacket } from 'mysql2';
 import { Capaian, capaianPerCs, csKey, emptyCapaian } from './capaian';
 import type { Dataset } from './dataset';
+import { pool, sourcePool } from './db';
 import { todayWib } from './laporanOtomatis';
 import { listTeam } from './pembagian';
 import { listYear } from './pertumbuhan';
@@ -21,8 +24,10 @@ export const capaianPct = (c: MonthCell) => (c.targetBox ? (c.boxForTarget ?? c.
 export const TEAM_TARGET_CS = 'TIM CRM';
 
 export interface GrowthRow {
-  cs: string; // nama di Tim CRM, mis. "Sherly"
+  cs: string; // nama di Tim CRM, mis. "Sherly" (CS lama: variasi nama dengan box terbanyak)
   key: string; // csKey(cs)
+  aktif: boolean; // anggota aktif Tim CRM di menu Pembagian CRM saat ini
+  crm: boolean; // dihitung sebagai CS Tim CRM (false: hanya punya target, capaian tidak dihitung)
   months: MonthCell[]; // index 0 = Januari
   total: Capaian;
 }
@@ -47,7 +52,7 @@ export interface GrowthReport {
   tahun: number;
   lastMonth: number; // bulan terakhir yang sudah berjalan (1-12)
   rows: GrowthRow[];
-  team: MonthCell[]; // jumlah seluruh anggota tim per bulan; target = target tim bila diisi, selain itu jumlah target per CRM
+  team: MonthCell[]; // jumlah seluruh CS Tim CRM per bulan; target = target tim bila diisi, selain itu jumlah target per CRM
   teamTargets: { targetAlamat: number | null; targetBox: number | null }[]; // target tim yang diisi langsung, per bulan
   teamTotal: Capaian;
   prevDecember: Map<string, number>; // box Desember tahun sebelumnya per csKey, untuk pertumbuhan Januari
@@ -64,26 +69,68 @@ function addCapaian(into: Capaian, c: Capaian) {
 
 const addTarget = (a: number | null, b: number | null) => (b === null ? a : (a ?? 0) + b);
 
+/**
+ * Kunci CS yang dihitung CS Tim CRM:
+ * - pernah tercatat jenis_cs = 'CRM' di data_crm_cs (impor sheet Progres, mis. "CS Laily (CRM)") pada rentang from..to;
+ *   CS 'AKUISISI' (Kiky, Intan, Ratna, ...) tidak dihitung walau sesekali menginput order ber-adv CRM;
+ * - anggota menu Pembagian CRM (aktif / nonaktif) dan akun CRM (login_crm posisi CRM, jabatan ... CRM).
+ * Tidak per bulan: impor progres bisa tidak lengkap (mis. Laily tidak tercatat Oktober padahal masih pegang CRM).
+ */
+async function crmRoster(from: string, to: string): Promise<Set<string>> {
+  const roster = new Set<string>();
+  const [progres, users, team] = await Promise.all([
+    sourcePool
+      .query<RowDataPacket[]>(`SELECT DISTINCT cs FROM data_crm_cs WHERE jenis_cs = 'CRM' AND tanggal BETWEEN ? AND ?`, [from, to])
+      .then(([r]) => r.map((x) => String(x.cs ?? '')))
+      .catch(() => [] as string[]), // tabel impor progres belum ada: pakai anggota tim & akun saja
+    pool
+      .query<RowDataPacket[]>(`SELECT nama_cs FROM login_crm WHERE nama_cs IS NOT NULL AND posisi = 'CRM' AND jabatan LIKE '%CRM%'`)
+      .then(([r]) => r.map((x) => String(x.nama_cs ?? '')))
+      .catch(() => [] as string[]),
+    listTeam().then((t) => t.map((m) => m.nama)),
+  ]);
+  for (const name of [...progres, ...users, ...team]) if (csKey(name)) roster.add(csKey(name));
+  return roster;
+}
+
 export async function growthReport(ds: Dataset, tahun: number): Promise<GrowthReport> {
   const today = todayWib();
   const lastMonth = tahun < +today.slice(0, 4) ? 12 : tahun > +today.slice(0, 4) ? 0 : +today.slice(5, 7);
   const crmOnly = (o: { channel: string }) => o.channel.startsWith('CRM');
-  const [targets, team] = await Promise.all([listYear(tahun), listTeam()]);
-  const members = team.filter((m) => m.aktif).map((m) => ({ cs: m.nama, key: csKey(m.nama) }));
-  const keys = new Set(members.map((m) => m.key));
+  const [targets, team, roster] = await Promise.all([listYear(tahun), listTeam(), crmRoster(`${tahun - 1}-01-01`, `${tahun}-12-31`)]);
+  const isCrm = (key: string) => roster.has(key);
   const perCs = capaianPerCs(ds, `${tahun}-01-01`, `${tahun}-12-31`, (o) => o.date.slice(5, 7), crmOnly).filter((r) => r.tim === 'CRM');
   const prev = capaianPerCs(ds, `${tahun - 1}-12-01`, `${tahun - 1}-12-31`, () => '12', crmOnly);
 
-  const rows: GrowthRow[] = members.map(({ cs, key }) => {
+  // CS Tim CRM yang pegang order CRM di tahun ini (termasuk yang sudah keluar / nonaktif), anggota Tim CRM
+  // (walau belum ada order), dan CS yang diberi target.
+  const names = new Map<string, { cs: string; qty: number; fixed: boolean }>();
+  const addName = (cs: string, qty: number, fixed: boolean) => {
+    const key = csKey(cs);
+    if (!key) return;
+    const cur = names.get(key);
+    if (!cur || (!cur.fixed && (fixed || qty > cur.qty))) names.set(key, { cs, qty, fixed });
+  };
+  for (const m of team) addName(m.nama, 0, true); // nama dari menu Pembagian CRM diutamakan
+  for (const r of perCs) if (r.total.qty > 0 && isCrm(csKey(r.cs))) addName(r.cs, r.total.qty, false);
+  for (const t of targets) if (t.cs.toUpperCase() !== TEAM_TARGET_CS) addName(t.cs, 0, false);
+  const active = new Set(team.filter((m) => m.aktif).map((m) => csKey(m.nama)));
+  const members = [...names].map(([key, { cs }]) => ({ cs, key, aktif: active.has(key) }));
+  const keys = new Set(members.map((m) => m.key));
+
+  const rows: GrowthRow[] = members.map(({ cs, key, aktif }) => {
     const parts = perCs.filter((r) => csKey(r.cs) === key);
     const total = emptyCapaian();
-    for (const p of parts) addCapaian(total, p.total);
+    const crm = isCrm(key);
     const months = Array.from({ length: 12 }, (_, i) => {
       const c = emptyCapaian();
-      for (const p of parts) {
-        const m = p.byKey.get(String(i + 1).padStart(2, '0'));
-        if (m) addCapaian(c, m);
+      if (crm) {
+        for (const p of parts) {
+          const m = p.byKey.get(String(i + 1).padStart(2, '0'));
+          if (m) addCapaian(c, m);
+        }
       }
+      addCapaian(total, c);
       const t = targets.filter((x) => x.cs.toUpperCase() !== TEAM_TARGET_CS && csKey(x.cs) === key && x.bulan === i + 1);
       return {
         ...c,
@@ -91,7 +138,7 @@ export async function growthReport(ds: Dataset, tahun: number): Promise<GrowthRe
         targetBox: t.reduce<number | null>((s, x) => addTarget(s, x.targetBox), null),
       };
     });
-    return { cs, key, months, total };
+    return { cs, key, aktif, crm, months, total };
   });
   rows.sort((a, b) => b.total.qty - a.total.qty);
 
@@ -121,13 +168,14 @@ export async function growthReport(ds: Dataset, tahun: number): Promise<GrowthRe
   const prevDecember = new Map<string, number>();
   for (const r of prev) {
     const key = csKey(r.cs);
-    if (keys.has(key)) prevDecember.set(key, (prevDecember.get(key) ?? 0) + r.total.qty);
+    if (keys.has(key) && isCrm(key)) prevDecember.set(key, (prevDecember.get(key) ?? 0) + r.total.qty);
   }
+  const mtdKeys = new Set([...keys].filter(isCrm));
   return {
     tahun,
     lastMonth,
     rows,
-    mtd: tahun === +today.slice(0, 4) ? monthToDate(ds, today, keys, crmOnly) : null,
+    mtd: tahun === +today.slice(0, 4) ? monthToDate(ds, today, mtdKeys, crmOnly) : null,
     team: teamMonths,
     teamTargets,
     teamTotal,
@@ -142,7 +190,7 @@ function iso(d: Date): string {
 
 /**
  * Capaian bulan berjalan s.d. tanggal data terakhir (ds.refDate, atau hari ini) dibanding bulan lalu s.d. tanggal yang
- * sama (tanggal disesuaikan bila bulan lalu lebih pendek), per anggota tim (csKey) dan total tim.
+ * sama (tanggal disesuaikan bila bulan lalu lebih pendek), per CS (csKey) dan total tim.
  */
 function monthToDate(ds: Dataset, today: string, keys: Set<string>, crmOnly: (o: { channel: string }) => boolean): Mtd | null {
   const until = ds.refDate && ds.refDate.slice(0, 7) === today.slice(0, 7) ? ds.refDate : today;

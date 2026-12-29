@@ -26,7 +26,7 @@ export function PertumbuhanTimPage({ searchParams, view }: { searchParams: Promi
     <>
       <PageHeader
         title="Pertumbuhan Tim CRM"
-        description="Progres & pertumbuhan Tim CRM (anggota aktif di menu Pembagian CRM) per bulan selama setahun, otomatis dari data order CRM. Yang diisi hanya target bulanan di sub menu Isi Target; % capaian dan % pertumbuhan dihitung otomatis."
+        description="Progres & pertumbuhan Tim CRM per bulan selama setahun, otomatis dari seluruh order CRM (semua CS yang pegang order CRM di bulan itu, termasuk yang sekarang nonaktif). Yang diisi hanya target bulanan di sub menu Isi Target; % capaian dan % pertumbuhan dihitung otomatis."
       />
       <Suspense fallback={<LoadingBlock label="Menghitung pertumbuhan tim..." />}>
         <Pertumbuhan searchParams={searchParams} view={view} />
@@ -88,6 +88,19 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
   const maxBox = Math.max(1, ...r.rows.flatMap((row) => row.months.map((c) => c.qty)));
   const years = Array.from({ length: thisYear - 2023 + 1 }, (_, i) => thisYear - i);
   const prevLabel = MONTHS[(m + 11) % 12];
+  // CS yang tampil di bulan i: anggota aktif, atau punya order / target di bulan itu (CS lama tetap ikut di bulannya).
+  const inMonth = (row: (typeof r.rows)[number], i: number) =>
+    row.aktif || row.months[i].qty > 0 || row.months[i].targetBox !== null || row.months[i].targetAlamat !== null;
+  const monthRows = r.rows.filter((row) => inMonth(row, m));
+  const sellers = monthRows.filter((row) => row.months[m].qty > 0);
+  const yearRows = r.rows.filter((row) => row.aktif || row.total.qty > 0);
+  const Nonaktif = ({ row }: { row: (typeof r.rows)[number] }) =>
+    row.aktif ? null : (
+      <span className="muted-small" title="Tidak aktif di menu Pembagian CRM saat ini; capaiannya tetap dihitung di bulan dia pegang order">
+        {' '}
+        · nonaktif
+      </span>
+    );
   const members = [
     {
       cs: TEAM_TARGET_CS,
@@ -96,7 +109,7 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
       targetBox: r.teamTargets[m].targetBox,
       lastBox: prevBox,
     },
-    ...r.rows.map((row) => ({
+    ...monthRows.map((row) => ({
     cs: row.cs,
     targetAlamat: row.months[m].targetAlamat,
     targetBox: row.months[m].targetBox,
@@ -178,7 +191,13 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
           icon={Target}
           tone="amber"
         />
-        <Kpi label="Tim CRM" value={formatNumber(r.rows.length)} hint={r.rows.map((row) => row.cs).join(', ') || 'Atur di menu Pembagian CRM'} icon={Users} tone="purple" />
+        <Kpi
+          label={`CS CRM ${MONTHS_LONG[m]}`}
+          value={formatNumber(sellers.length)}
+          hint={sellers.map((row) => row.cs).join(', ') || 'Belum ada order CRM'}
+          icon={Users}
+          tone="purple"
+        />
       </div>
 
       {mtd && running(m) && (
@@ -202,7 +221,10 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
               </thead>
               <tbody>
                 {[
-                  ...r.rows.map((row) => ({ name: row.cs, cell: mtd.perKey.get(row.key)!, target: row.months[m].targetBox, total: false })),
+                  ...r.rows
+                    .filter((row) => mtd.perKey.has(row.key))
+                    .map((row) => ({ name: row.cs, row, cell: mtd.perKey.get(row.key)!, target: row.months[m].targetBox, total: false }))
+                    .filter((x) => x.row.aktif || x.cell.cur.qty > 0 || x.cell.prev.qty > 0 || x.target !== null),
                   { name: 'Total tim', cell: mtd.team, target: team.targetBox, total: true },
                 ].map(({ name, cell, target, total }) => {
                   const short = target === null ? null : Math.max(0, target - cell.cur.qty);
@@ -244,7 +266,7 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
 
       <Card
         title={`Progres Tim CRM ${tahun}`}
-        description="Jumlah seluruh anggota Tim CRM per bulan. % capaian = box ÷ target box, % pertumbuhan = box dibanding bulan sebelumnya, up sell = box ÷ alamat. Klik bulan untuk melihat detail per CS."
+        description="Jumlah seluruh order CRM per bulan (semua CS yang pegang order CRM di bulan itu, termasuk yang sekarang sudah nonaktif). % capaian = box ÷ target box, % pertumbuhan = box dibanding bulan sebelumnya, up sell = box ÷ alamat. Klik bulan untuk melihat detail per CS."
       >
         <div className="table-wrapper">
           <table className="data-table compact crm-result">
@@ -313,7 +335,7 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
 
       <Card
         title={`Detail per CS · ${MONTHS_LONG[m]} ${tahun}`}
-        description="Capaian otomatis dari order CRM per CS (variasi nama digabung, mis. Sherly + Sherly FR). Target diisi lewat tombol Isi target di atas."
+        description="Capaian otomatis dari order CRM per CS (variasi nama digabung, mis. Sherly + Sherly FR). Tampil: anggota aktif Tim CRM dan CS yang punya order / target di bulan ini. Target diisi lewat tombol Isi target di atas."
       >
         <div className="table-wrapper">
           <table className="data-table compact crm-result">
@@ -332,12 +354,13 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
               </tr>
             </thead>
             <tbody>
-              {r.rows.map((row) => {
+              {monthRows.map((row) => {
                 const c = row.months[m];
                 return (
                   <tr key={row.cs}>
                     <td>
                       <strong>{row.cs}</strong>
+                      <Nonaktif row={row} />
                     </td>
                     <td className="num">{dash(c.targetAlamat)}</td>
                     <td className="num">{dash(c.targetBox)}</td>
@@ -404,10 +427,11 @@ async function Pertumbuhan({ searchParams, view }: { searchParams: Promise<Searc
               </tr>
             </thead>
             <tbody>
-              {r.rows.map((row) => (
+              {yearRows.map((row) => (
                 <tr key={row.cs}>
                   <td className="sticky-col nowrap">
                     <strong>{row.cs}</strong>
+                    <Nonaktif row={row} />
                   </td>
                   {row.months.slice(0, shown).map((c, i) => {
                     const g = rowGrowth(row, i);
