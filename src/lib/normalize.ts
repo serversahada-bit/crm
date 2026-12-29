@@ -59,15 +59,38 @@ function matchProduct(text: string | null | undefined, allowShortCode: boolean):
   return null;
 }
 
-/** Menentukan produk dari kolom yang paling bersih dulu, lalu kolom cadangan. */
+/** Harga item order diisi angka bukan nol (kolom harga_n kadang berisi sampah tanggal, mis. "02/12/2652": dianggap terisi). */
+const isPaid = (harga: unknown) => /[1-9]/.test(String(harga ?? ''));
+
+/**
+ * Nama barang produk utama order: barang_1, kecuali barang_1 adalah hadiah gratis (harga_1 kosong / 0) dan ada item
+ * berikutnya yang dibayar. Contoh paket hadiah "R-1_PB_4_GM": barang_1 = PHENOBODY Rp0 (hadiah), barang_2 = GAMAMILK
+ * 4 box Rp356.000 -> produknya Gamamilk. Butuh kolom harga_1 & barang_n/harga_n (BUNDLE_COLUMNS_SQL); tanpa kolom itu
+ * tetap barang_1.
+ */
+function mainItemName(row: Record<string, unknown>): string | null {
+  const first = (row.barang_1 as string | null) ?? null;
+  if (!('harga_1' in row) || isPaid(row.harga_1)) return first;
+  for (let i = 2; i <= BUNDLE_ITEMS; i++) {
+    const name = row[`barang_${i}`];
+    if (typeof name === 'string' && isPaid(row[`harga_${i}`]) && matchProduct(name, true)) return name;
+  }
+  return first;
+}
+
+/**
+ * Menentukan produk dari kolom yang paling bersih dulu, lalu kolom cadangan. Produk = barang pertama yang dibayar
+ * (hadiah gratis di depan dilewati), seluruh order ikut produk itu.
+ */
 export function classifyProduct(row: {
   barang_1: string | null;
   barang: string | null;
   isi: string | null;
   ket: string | null;
+  [column: string]: unknown;
 }): ProductCode {
   return (
-    matchProduct(row.barang_1, true) ??
+    matchProduct(mainItemName(row), true) ??
     matchProduct(row.barang, true) ??
     matchProduct(row.isi, true) ??
     matchProduct(row.ket, true) ??

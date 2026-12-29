@@ -35,7 +35,7 @@ export interface Order {
   name: string;
   kota: string;
   provinsi: string;
-  product: ProductCode; // produk pertama order (barang_1), sama dengan product_name_1st di sheet Sales
+  product: ProductCode; // produk pertama yang dibayar (barang_1, atau barang_2 dst. bila barang_1 hadiah gratis)
   parts: ProductPart[] | null; // isi order bundling beda produk (mis. Gamamilk + Gamamilk Plus), hanya untuk label
   qty: number;
   total: number;

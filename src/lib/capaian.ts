@@ -58,7 +58,7 @@ function roOfRetur(ds: Dataset, o: CapOrder): number {
 /**
  * Capaian per CS untuk order tanggal from..to. `keyOf` menentukan pengelompokan waktu (hari / bulan).
  * Beberapa order 1 customer di hari yang sama oleh CS yang sama = 1 closing.
- * Sama dengan sheet Sales: order retur / gagal kirim tetap dihitung, dan produk = produk pertama order (barang_1).
+ * Sama dengan sheet Sales: order retur / gagal kirim tetap dihitung, dan produk = produk pertama yang dibayar.
  */
 export function capaianPerCs(
   ds: Dataset,

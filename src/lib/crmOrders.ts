@@ -2,14 +2,14 @@
 // diskon ongkir (kolom diskon = ongkir + fee COD yang ditanggung), cashback (keterangan "CASHBACK 10000") dan
 // hadiah / free produk (kolom hadiah, "1_Nama;").
 // Dipakai halaman otomatis: Omset & Promo Harian, Performa Blast CRM, Data Final.
-// Aturan sama dengan sheet Sales (tab Soscom): tanggal = time_stamp (kolom Timestamp), produk = barang_1
-// (product_name_1st, seluruh omset order ikut produk pertama), dan order retur / gagal kirim tetap dihitung
+// Aturan sama dengan sheet Sales (tab Soscom): tanggal = time_stamp (kolom Timestamp), produk = barang pertama yang
+// dibayar (product_name_1st; hadiah gratis di depan dilewati, seluruh omset order ikut produk itu), dan order retur / gagal kirim tetap dihitung
 // (ditandai `retur` supaya bisa ditampilkan terpisah).
 import type { RowDataPacket } from 'mysql2';
 import { CACHE_TTL_MS, NON_CUSTOMER_CS, NON_CUSTOMER_CS_PREFIX } from './config';
 import type { Dataset } from './dataset';
 import { sourcePool } from './db';
-import { classifyChannel, classifyProduct, CHANNEL_CRM, cleanText, isCancelled, normalizePhone, parseQty, parseRupiah, ProductCode, titleCase } from './normalize';
+import { BUNDLE_COLUMNS_SQL, classifyChannel, classifyProduct, CHANNEL_CRM, cleanText, isCancelled, normalizePhone, parseQty, parseRupiah, ProductCode, titleCase } from './normalize';
 
 export interface GiftItem {
   name: string;
@@ -20,7 +20,7 @@ export interface GiftItem {
 export interface CrmOrder {
   date: string; // YYYY-MM-DD
   phone: string; // '' bila no. HP tidak valid
-  product: ProductCode; // produk pertama order (barang_1), sama dengan product_name_1st di sheet Sales
+  product: ProductCode; // produk pertama yang dibayar (barang_1, atau barang_2 dst. bila barang_1 hadiah gratis)
   cs: string;
   retur: boolean; // paket retur / gagal kirim (tracking atau sheet retur FF); tetap dihitung, sama dengan sheet Sales
   omset: number;
@@ -79,7 +79,7 @@ export async function loadCrmOrders(ds: Dataset, from: string, to: string): Prom
 
   const [rows] = await sourcePool.query<RowDataPacket[]>(
     `SELECT time_stamp, contack, barang, barang_1, LEFT(isi_paket, 40) AS isi, LEFT(keterangan, 60) AS ket, tipe_pembayaran, adv, ro, cs,
-            total_harga, jumlah, jumlah_1, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah,
+            total_harga, jumlah, jumlah_1, ${BUNDLE_COLUMNS_SQL}, resi, LEFT(status, 60) AS status, ongkir, fee, diskon, hadiah,
             IF(keterangan LIKE '%cash%back%', SUBSTRING(keterangan, LOCATE('CASH', UPPER(keterangan)), 40), '') AS cashback_note
        FROM data_transaksi
       WHERE time_stamp >= ? AND time_stamp < DATE_ADD(?, INTERVAL 1 DAY) AND adv LIKE 'CRM%'`,
