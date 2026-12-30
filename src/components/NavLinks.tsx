@@ -38,6 +38,7 @@ type NavItem = {
 };
 
 const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
+  // Menu: hanya menampilkan data (filter / export / WhatsApp), tidak ada isian yang disimpan.
   main: [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard },
     {
@@ -53,10 +54,11 @@ const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
     { href: '/rfm', label: 'Analisa RFM', icon: Grid3x3 },
     { href: '/cohort', label: 'Analisa Cohort', icon: BarChart3 },
     { href: '/reminder', label: 'Reminder RO', icon: BellRing },
-    { href: '/kampanye', label: 'Kampanye Treatment', icon: Target },
-    { href: '/retur', label: 'Customer Retur', icon: PackageX },
+    { href: '/performa-blast', label: 'Performa Blast CRM', icon: Send },
+    { href: '/promo', label: 'Omset & Promo Harian', icon: TicketPercent },
+    { href: '/progres', label: 'Progres CS Harian', icon: ClipboardList },
   ],
-  // Halaman tim CRM (dulu Google Sheet): sebagian diisi tim, sebagian otomatis dari data.
+  // Tim CRM: menu yang ada isian datanya; sub menu rekapnya ikut di sini bersama halaman isiannya.
   input: [
     {
       href: '/aktivitas',
@@ -88,7 +90,6 @@ const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
         { href: '/blasting/riwayat', label: 'Riwayat per Data' },
       ],
     },
-    { href: '/performa-blast', label: 'Performa Blast CRM', icon: Send },
     {
       href: '/respon',
       label: 'Monitoring Respon',
@@ -107,8 +108,8 @@ const NAV_GROUPS: Record<'main' | 'input' | 'admin', NavItem[]> = {
         { href: '/nomor-wa/ringkasan', label: 'Status per Nomor' },
       ],
     },
-    { href: '/promo', label: 'Omset & Promo Harian', icon: TicketPercent },
-    { href: '/progres', label: 'Progres CS Harian', icon: ClipboardList },
+    { href: '/kampanye', label: 'Kampanye Treatment', icon: Target },
+    { href: '/retur', label: 'Customer Retur', icon: PackageX },
     {
       href: '/pertumbuhan-tim',
       label: 'Pertumbuhan Tim CRM',
